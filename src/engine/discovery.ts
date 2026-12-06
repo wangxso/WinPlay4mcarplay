@@ -30,6 +30,8 @@ type Dependencies = {
  now?: () => number
  setTimeout?: typeof setTimeout
  clearTimeout?: typeof clearTimeout
+ benchEvent?: (name:'endpoint.discovered'|'endpoint.pending'|'endpoint.probed',attributes:{[key:string]:string|number|boolean})=>void
+ benchFault?: (direction:'in'|'out',payload:Buffer,forward:(payload:Buffer)=>void)=>void
 }
 type Attempt = {state:'pending'|'responded'|'failed'; retryAt:number; attempt:number}
 
@@ -46,6 +48,9 @@ export class Discovery {
  private closed = false
  private lastAnnouncement = 0
  private responseCount = 0
+ private benchBlackholed = false
+ private benchEndpoints = new Set<string>()
+ private probeDeviceId:string
  private interfaces:typeof os.networkInterfaces
  private now:() => number
 
@@ -53,6 +58,7 @@ export class Discovery {
   private targetBt:string, private allowed:() => boolean, private status:(s:string) => void, private deps:Dependencies = {}) {
   this.interfaces = deps.interfaces || os.networkInterfaces
   this.now = deps.now || Date.now
+  this.probeDeviceId=identity.deviceId
   const addresses = (this.interfaces()[iface] || []).filter(a => !a.internal)
   const host = 'winplay-' + identity.pi.toLowerCase() + '.local', fqdn = 'WinPlay._airplay._tcp.local'
   const txt = {deviceid:identity.deviceId, features:'0x44540380,0x61', flags:'0x4', model:'WinPlay', srcvers:'950.7.1', protovers:'1.1', pi:identity.pi, pk:identity.pk}
@@ -86,7 +92,12 @@ export class Discovery {
     socket.on('query', (packet:any) => {
      if (Array.isArray(packet.questions) && packet.questions.some((question:any) => typeof question.name === 'string' && this.records.some(record => normalName(record.name) === normalName(question.name)))) this.respond(socket, this.records)
     })
-    socket.on('response', (packet:any) => this.receive(packet))
+    socket.on('response', (packet:any) => this.interceptBenchPacket('in',packet,()=>this.receive(packet)))
+    if(deps.benchFault){
+     const respond=socket.respond.bind(socket),query=socket.query.bind(socket)
+     socket.respond=(packet:any,callback?:Function)=>this.interceptBenchPacket('out',packet,()=>respond(packet,callback))
+     socket.query=(packet:any,callback?:Function)=>this.interceptBenchPacket('out',packet,()=>query(packet,callback))
+    }
    } catch (error) {
     this.diagnostic('create-' + family, family + '发现接口启动失败/' + this.errorCode(error))
    }
@@ -103,6 +114,25 @@ export class Discovery {
   this.query(CONTROL_SERVICE,'PTR')
   this.resolve()
  }
+ setReceiverIdentity(identity:{name?:string;model:string;sourceVersion:string}) {
+  if(this.closed)return
+  const txt=this.records.find(record=>record.type==='TXT')
+  if(!txt||!Array.isArray(txt.data))return
+  if(identity.name){const label=identity.name.trim().replace(/[.\0]/g,'-').slice(0,63)||'WinPlay',instance=label+'._airplay._tcp.local';const ptr=this.records.find(record=>record.type==='PTR'),srv=this.records.find(record=>record.type==='SRV');if(ptr)ptr.data=instance;if(srv)srv.name=instance;txt.name=instance}
+  const values=new Map<string,string>()
+  for(const item of txt.data){if(!Buffer.isBuffer(item))continue;const value=item.toString('utf8'),separator=value.indexOf('=');if(separator>0)values.set(value.slice(0,separator),value.slice(separator+1))}
+  values.set('model',identity.model.slice(0,128));values.set('srcvers',identity.sourceVersion.slice(0,128))
+  txt.data=[...values].map(([key,value])=>Buffer.from(key+'='+value))
+  this.lastAnnouncement=0;this.announce()
+ }
+ setProbeDeviceId(deviceId:string) {
+  if(!/^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$|^[0-9a-f]{12,64}$/i.test(deviceId))throw new Error('probe device ID is invalid')
+  this.probeDeviceId=deviceId
+ }
+ closeBenchTransport(mode:string) {
+  if(mode==='blackhole'){this.benchBlackholed=true;return}
+  this.destroy()
+ }
  summary() {
   return {discoverySockets:this.sockets.length,discoveryResponses:this.responseCount,
    controlServices:[...this.cache.values()].filter(item=>item.record.type==='SRV'&&item.record.name.endsWith('.'+CONTROL_SERVICE)).length,
@@ -117,6 +147,13 @@ export class Discovery {
   // Fixed stage/error labels contain no phone IDs, hostnames or IP addresses.
   this.reported.add(key)
   this.status('网络发现：' + message)
+ }
+ private interceptBenchPacket(direction:'in'|'out',packet:any,forward:()=>void) {
+  if(this.closed||this.benchBlackholed)return
+  const payload=Buffer.from(JSON.stringify({direction,questions:packet?.questions?.length||0,answers:packet?.answers?.length||0,additionals:packet?.additionals?.length||0}))
+  const intercept=this.deps.benchFault
+  if(!intercept){forward();return}
+  intercept(direction,payload,()=>forward())
  }
  private respond(socket:any, records:Record[]) {
   if (this.closed) return
@@ -182,6 +219,8 @@ export class Discovery {
    if (!txt) { this.query(instance, 'TXT'); this.diagnostic('missing-txt', '正在补查控制服务标识') }
    if (!srv) continue
    const host = normalName(srv.data.target), addresses = [...this.matching(host, 'AAAA'), ...this.matching(host, 'A')]
+   const serviceKey=instance+'|'+srv.data.port
+   if(!this.benchEndpoints.has(serviceKey)){this.benchEndpoints.add(serviceKey);this.deps.benchEvent?.('endpoint.discovered',{family:addresses.some(record=>record.type==='AAAA')?'ipv6':'ipv4',port:srv.data.port})}
    if (!addresses.some(record => record.type === 'A')) this.query(host, 'A')
    if (!addresses.some(record => record.type === 'AAAA' && linkLocal(record.data))) this.query(host, 'AAAA')
    if (!addresses.length) this.diagnostic('missing-address', '正在补查控制服务地址')
@@ -203,6 +242,7 @@ export class Discovery {
     const source = ipv6 ? local.address.split('%')[0] + '%' + scope : local.address
     endpoints.push({remote, source, ipv6, type:record.type, key:remote + ':' + srv.data.port + '|' + source})
    }
+   for(const endpoint of endpoints){if(!this.benchEndpoints.has(endpoint.key)){this.benchEndpoints.add(endpoint.key);this.deps.benchEvent?.('endpoint.pending',{family:endpoint.ipv6?'ipv6':'ipv4',port:srv.data.port})}}
    // Probe one endpoint per service at a time, preferring Mac's link-local IPv6
    // route. Parallel connect requests can create competing CarPlay sessions.
    if (endpoints.some(endpoint => {const attempt=this.attempted.get(endpoint.key);return attempt?.state==='pending'||attempt?.state==='responded'&&(attempt.retryAt>this.now()||attempt.attempt>=3)})) continue
@@ -213,6 +253,7 @@ export class Discovery {
     const nextAttempt = !attempted || attempted.attempt >= 7 ? 1 : attempted.attempt + 1
     this.attempted.set(key, {state:'pending', retryAt:0, attempt:nextAttempt})
     this.diagnostic('address-' + type, (ipv6 ? 'IPv6' : 'IPv4') + '控制地址已就绪')
+    this.deps.benchEvent?.('endpoint.probed',{family:ipv6?'ipv6':'ipv4',port:srv.data.port,attempt:nextAttempt})
     this.probe(remote, source, srv.data.port, nextAttempt, key)
     break
    }
@@ -221,7 +262,7 @@ export class Discovery {
  private probe(host:string, localAddress:string, port:number, attempt:number, key:string) {
   if (this.closed) return
   let request:string
-  try { request = connectProbeRequest(host, port, this.identity.deviceId) }
+  try { request = connectProbeRequest(host, port, this.probeDeviceId) }
   catch { this.attempted.set(key, {state:'failed', retryAt:this.now() + 30000, attempt:7}); this.diagnostic('invalid-probe', '控制探测参数无效'); return }
   const family = host.includes(':') ? 'IPv6' : 'IPv4'
   this.diagnostic('probe-' + family, '正在探测控制服务/' + family)

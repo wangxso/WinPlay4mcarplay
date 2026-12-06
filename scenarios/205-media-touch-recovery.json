@@ -1,0 +1,31 @@
+{
+  "schema": "winplay-bench/v1",
+  "id": "205-media-touch-recovery",
+  "seed": "mcarplay-205-media-touch-v1",
+  "timeoutMs": 8000,
+  "networkProfiles": [],
+  "receiverIdentitySets": [{ "id": "mbux", "name": "Mercedes-Benz", "model": "MB_E-P-4", "manufacturer": "Mercedes-Benz", "sourceVersion": "480.7.4" }],
+  "steps": [],
+  "assertions": [
+    { "type": "eventOrder", "events": ["rtsp.setup.completed", "rtsp.record.completed", "video.config", "video.first-frame"], "generation": "current" },
+    { "type": "eventCount", "event": "audio.first-packet", "min": 1 },
+    { "type": "eventCount", "event": "audio.interrupted", "min": 1 },
+    { "type": "eventCount", "event": "touch.round-trip", "min": 1 },
+    { "type": "eventOrder", "events": ["video.recovery.started", "video.frame", "video.config", "video.keyframe.idr"], "generation": "current" }
+  ],
+  "replay": [
+    { "afterMs": 0, "event": { "name": "rtsp.setup.completed", "generation": 1, "transport": "rtsp-control" } },
+    { "afterMs": 30, "event": { "name": "rtsp.record.completed", "generation": 1, "transport": "rtsp-control" } },
+    { "afterMs": 50, "event": { "name": "video.config", "generation": 1, "transport": "video-tcp", "direction": "in", "bytes": 32, "attributes": { "width": 1280, "height": 720 } } },
+    { "afterMs": 90, "event": { "name": "video.first-frame", "generation": 1, "transport": "video-tcp", "direction": "in", "bytes": 24100 } },
+    { "afterMs": 120, "event": { "name": "audio.setup", "generation": 1, "transport": "audio-udp" } },
+    { "afterMs": 150, "event": { "name": "audio.first-packet", "generation": 1, "transport": "audio-udp", "direction": "in", "bytes": 320 } },
+    { "afterMs": 180, "event": { "name": "touch.sent", "generation": 1, "transport": "touch-hid", "direction": "out", "bytes": 16 } },
+    { "afterMs": 200, "event": { "name": "touch.round-trip", "generation": 1, "transport": "touch-hid", "direction": "in", "bytes": 12 } },
+    { "afterMs": 500, "event": { "name": "video.recovery.started", "generation": 1, "transport": "video-tcp" } },
+    { "afterMs": 550, "event": { "name": "video.frame", "generation": 1, "transport": "video-tcp", "direction": "in", "bytes": 18000, "attributes": { "nalType": 1, "frame": "P" } } },
+    { "afterMs": 650, "event": { "name": "video.config", "generation": 1, "transport": "video-tcp", "direction": "in", "bytes": 32, "attributes": { "width": 1280, "height": 720, "recovery": true } } },
+    { "afterMs": 700, "event": { "name": "video.keyframe.idr", "generation": 1, "transport": "video-tcp", "direction": "in", "bytes": 25000, "attributes": { "nalType": 5 } } },
+    { "afterMs": 2400, "event": { "name": "audio.interrupted", "generation": 1, "transport": "audio-udp", "direction": "in", "attributes": { "silenceMs": 2000, "injectedGap": true } } }
+  ]
+}

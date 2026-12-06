@@ -15,7 +15,7 @@ async function receiver({interruptAt,fps=60}={}){
   async startCarPlay(){if(this.options.bootstrap===false||!this.options.canStart())return false;this.sent.push(this.cfg.host);this.emit('negotiation');return true}
   close(){this.closed=true;this.emit('closed')}
  }
- class CpStack extends EventEmitter{hasVerifiedSession=false;constructor(){super();stacks.push(this)}setAudioActive(){}attachSocket(socket){this.socket=socket}stop(){this.stopped=true;this.emit('connection-closed')}}
+ class CpStack extends EventEmitter{hasVerifiedSession=false;constructor(){super();stacks.push(this)}setAudioActive(){}setBenchGeneration(generation){this.benchGeneration=generation}attachSocket(socket){this.socket=socket}stop(){this.stopped=true;this.emit('connection-closed')}}
  const fallbackModule={exports:{}};
  vm.runInNewContext(fs.readFileSync(require.resolve('../build/engine/frameRateFallback'),'utf8'),{exports:fallbackModule.exports,setTimeout:clock.setTimeout,clearTimeout:clock.clearTimeout});
  const phone='02:00:00:00:00:02',mac='02:00:00:00:00:01';
@@ -26,7 +26,7 @@ async function receiver({interruptAt,fps=60}={}){
   'node:net':{createServer:callback=>{server=new EventEmitter();server.accept=callback;server.listen=(_options,ready)=>{if(interruptAt==='listen')receive({command:'stop'});ready()};server.close=()=>{};return server}},
   'node:child_process':{spawn:(_file,args)=>{const p=new EventEmitter();p.stdout=new EventEmitter();p.stderr=new EventEmitter();p.stdin={write:(_data,done)=>done?.()};p.kill=()=>{};
    if(args[0]==='list')queueMicrotask(()=>{if(interruptAt==='native')receive({command:'stop'});p.stdout.emit('data',JSON.stringify({adapter:mac,devices:[{address:phone}]}));p.emit('close',0)});else bridges.push(p);return p}},
-  './discovery':{Discovery:class{announce(){announcements++}summary(){return {}}destroy(){}}},'./protocol/cpStack':{CpStack},'./testBench':require('../build/engine/testBench'),
+  './discovery':{Discovery:class{announce(){announcements++}summary(){return {}}destroy(){}}},'./protocol/cpStack':{CpStack},'./testBench':require('../build/engine/testBench'),'./bench/faultAdapter':{FaultAdapter:class{releaseOn(){}}},
   './protocol/identity':{loadOrCreateIdentity:()=>({pubRaw:Buffer.alloc(32),pkHex:'public-fixture',pairingId:'public-fixture'}),accessoryDeviceId:()=>mac},
   './auth':{LocalSigner:class{}},'./storage':{dataDir:'public-fixture'},
   './frameRateFallback':fallbackModule.exports,

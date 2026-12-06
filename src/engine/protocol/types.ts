@@ -90,6 +90,10 @@ export interface CpStackConfig {
     crashOnTunnelType130?: boolean
     omitSetupViewAreas?: boolean
   }
+  /** Read-only stage observations are emitted only when a versioned bench scenario is active. */
+  benchScenario?: boolean
+  benchGeneration?: number
+  benchFault?: (transport: string, direction: 'in' | 'out', generation: number, payload: Buffer, forward: (payload: Buffer) => void | Promise<void>, messageId?: string | number, path?: string) => Promise<boolean> | void
   /** Current host day/night appearance, advertised in /info as well as live updates. */
 }
 

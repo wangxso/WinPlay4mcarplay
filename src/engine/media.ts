@@ -17,7 +17,21 @@ export async function openAudioReceiver(key:Buffer,o:any,started?:(id:number,sam
  const r={data,control,active:false,started:false,volume:1,lastAuthenticatedNs:0n};receivers.set(id,r);const stats={packets:0,bytes:0,decryptErrors:0,forwarded:0,lastPacketAt:0};transportStats.set(id,stats);send({type:'audio-config',id,opts:o});send({type:'diagnostic',status:'连接诊断：音频UDP端口就绪',detail:JSON.stringify({stream:id,dataPort,controlPort})});
  // Keep the callback with its receiver. An unrelated TCP connection must not
  // replace the established session's media-clock and microphone owner.
- data.on('message',b=>{if(receivers.get(id)!==r)return;stats.packets++;stats.bytes+=b.length;stats.lastPacketAt=Date.now();let raw:Buffer;try{raw=decryptAudio(key,b)}catch{stats.decryptErrors++;return}r.lastAuthenticatedNs=process.hrtime.bigint();if(!r.started){r.started=true;send({type:'diagnostic',status:'连接诊断：音频首包解密成功',detail:JSON.stringify({stream:id,packetBytes:b.length})});started?.(id,b.readUInt32BE(4))}if(r.active){stats.forwarded++;send({type:'audio',id,sample:b.readUInt32BE(4),sequence:b.readUInt16BE(2),data:raw})}})
+ const receive=(b:Buffer)=>{if(receivers.get(id)!==r)return;stats.packets++;stats.bytes+=b.length;stats.lastPacketAt=Date.now();let raw:Buffer;try{raw=decryptAudio(key,b)}catch{stats.decryptErrors++;return}r.lastAuthenticatedNs=process.hrtime.bigint();if(!r.started){r.started=true;send({type:'diagnostic',status:'连接诊断：音频首包解密成功',detail:JSON.stringify({stream:id,packetBytes:b.length})});started?.(id,b.readUInt32BE(4))}if(r.active){stats.forwarded++;send({type:'audio',id,sample:b.readUInt32BE(4),sequence:b.readUInt16BE(2),data:raw})}}
+ if(typeof o.benchFault==='function'){
+  let reportedActivity=0n
+  const timer=setInterval(()=>{
+   if(receivers.get(id)!==r){clearInterval(timer);return}
+   const activity=r.lastAuthenticatedNs
+   if(!activity||activity===reportedActivity)return
+   const silenceMs=Number((process.hrtime.bigint()-activity)/1_000_000n)
+   if(silenceMs<2000)return
+   reportedActivity=activity
+   send({type:'bench-observation',event:{name:'audio.interrupted',generation:o.benchGeneration??0,transport:'audio-udp',direction:'in',attributes:{streamId:id,silenceMs}}})
+  },500)
+  timer.unref?.()
+ }
+ data.on('message',b=>{if(typeof o.benchFault==='function'){const result=o.benchFault('audio-udp','in',o.benchGeneration??0,Buffer.from(b),(payload:Buffer)=>receive(payload));if(result&&typeof(result as Promise<boolean>).catch==='function')void(result as Promise<boolean>).catch(()=>{})}else receive(b)})
  return {streamId:id,dataPort,controlPort}
 }
 export function setAudioReceiverActive(id:number,active:boolean){const r=receivers.get(id);if(r)r.active=active;send({type:'audio-active',id,active})}

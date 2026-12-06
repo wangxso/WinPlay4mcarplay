@@ -19,6 +19,7 @@ const OP_VIDEO_FRAME = 0
 const OP_VIDEO_CONFIG = 1
 const MAX_BODY = 8 * 1024 * 1024
 const MAX_ACC = 16 * 1024 * 1024
+export type ScreenFaultInterceptor=(direction:'in'|'out',payload:Buffer,forward:(payload:Buffer)=>void)=>Promise<boolean>|void
 
 export class ScreenStream extends EventEmitter {
   private _server: net.Server | null = null
@@ -28,7 +29,7 @@ export class ScreenStream extends EventEmitter {
   private paused = false
   private drainers = new Map<net.Socket, () => void>()
 
-  constructor(private readonly key: Buffer) {
+  constructor(private readonly key: Buffer, private readonly fault?:ScreenFaultInterceptor) {
     super()
   }
 
@@ -53,6 +54,11 @@ export class ScreenStream extends EventEmitter {
     this._server = null
   }
 
+  closeTransport(mode:'fin'|'eof'|'rst'|'blackhole'):void {
+    if(mode==='blackhole'){this.setPaused(true);return}
+    for(const socket of this.sockets){if(mode==='fin'||mode==='eof')socket.end();else socket.destroy()}
+  }
+
   setPaused(paused:boolean):void {
     this.paused=paused
     for(const socket of this.sockets){
@@ -70,6 +76,7 @@ export class ScreenStream extends EventEmitter {
     this.emit('connected')
     let acc = Buffer.alloc(0)
     let draining=false
+    let incoming=Promise.resolve()
     const drain=()=>{
       if(draining)return
       draining=true
@@ -97,9 +104,20 @@ export class ScreenStream extends EventEmitter {
     }
     this.drainers.set(sock,drain)
     sock.on('data', (chunk: Buffer) => {
-      if(acc.length+chunk.length>MAX_ACC){this.emit('receive-error','视频接收缓冲超限');sock.destroy();return}
-      acc = Buffer.concat([acc, chunk])
-      drain()
+      const receive=(payload:Buffer)=>{
+        if(sock.destroyed)return
+        if(acc.length+payload.length>MAX_ACC){this.emit('receive-error','视频接收缓冲超限');sock.destroy();return}
+        acc = Buffer.concat([acc, payload])
+        drain()
+      }
+      if(!this.fault){receive(chunk);return}
+      incoming=incoming.then(async()=>{
+        if(sock.destroyed)return
+        await this.fault!('in',Buffer.from(chunk),receive)
+      }).catch(error=>{
+        console.warn('[cpScreen] bench interceptor error:',error instanceof Error?error.message:String(error))
+        sock.destroy(error instanceof Error?error:undefined)
+      })
     })
     sock.on('error', (err) => console.warn(`[cpScreen] socket error: ${err.message}`))
     sock.on('close', () => {this.sockets.delete(sock);this.drainers.delete(sock);this.emit('ended')})

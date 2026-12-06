@@ -1,0 +1,20 @@
+{
+  "schema": "winplay-bench/v1",
+  "id": "201-r4b-07-old-transport-late-close",
+  "seed": "mcarplay-201-r4b-07-v1",
+  "timeoutMs": 5000,
+  "networkProfiles": [],
+  "receiverIdentitySets": [{ "id": "winplay-default", "name": "WinPlay", "model": "WinPlay", "manufacturer": "Roylyl", "sourceVersion": "950.7.1" }],
+  "steps": [{ "id": "close-retired-control-after-new-generation", "when": { "event": "session.generation.started", "generation": "next" }, "actions": [{ "type": "close", "transport": "rtsp-control", "mode": "fin", "afterMs": 500, "generation": 1 }] }],
+  "assertions": [
+    { "type": "eventCount", "event": "transport.closed", "min": 1, "generation": 1 },
+    { "type": "eventOrder", "events": ["session.generation.started", "session.generation.started", "transport.closed"], "generation": "any" },
+    { "type": "stepCompleted", "stepId": "close-retired-control-after-new-generation" }
+  ],
+  "replay": [
+    { "afterMs": 0, "event": { "name": "session.generation.started", "generation": 1 } },
+    { "afterMs": 50, "event": { "name": "iap.link.ready", "generation": 1, "transport": "iap-rfcomm", "direction": "in" } },
+    { "afterMs": 100, "event": { "name": "session.generation.started", "generation": 2 } },
+    { "afterMs": 700, "event": { "name": "transport.closed", "generation": 1, "attributes": { "origin": "retired-generation", "transport": "rtsp-control" } } }
+  ]
+}

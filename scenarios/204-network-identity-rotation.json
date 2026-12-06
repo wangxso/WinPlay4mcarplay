@@ -1,0 +1,37 @@
+{
+  "schema": "winplay-bench/v1",
+  "id": "204-network-identity-rotation",
+  "seed": "mcarplay-204-network-identity-v1",
+  "timeoutMs": 5000,
+  "networkProfiles": [
+    { "id": "wpa2-a", "family": "dual", "ssid": "same-test-ssid", "security": "wpa2", "channel": 36, "credentialRef": "cred-a", "bindingId": "receiver-a" },
+    { "id": "wpa2-b", "family": "dual", "ssid": "same-test-ssid", "security": "wpa2", "channel": 44, "credentialRef": "cred-b", "bindingId": "receiver-b" },
+    { "id": "transition", "family": "ipv4", "ssid": "same-test-ssid", "security": "wpa3-transition", "channel": 36, "credentialRef": "cred-c", "bindingId": "receiver-a" },
+    { "id": "sae", "family": "ipv4", "ssid": "same-test-ssid", "security": "wpa3-sae", "channel": 149, "credentialRef": "cred-d", "bindingId": "receiver-a" },
+    { "id": "open", "family": "ipv4", "ssid": "open-test-ssid", "security": "open", "channel": 1, "bindingId": "receiver-a" }
+  ],
+  "receiverIdentitySets": [
+    { "id": "receiver-a", "name": "WinPlay", "model": "WinPlay", "manufacturer": "Roylyl", "sourceVersion": "950.7.1", "bindingId": "binding-a" },
+    { "id": "receiver-b", "name": "WinPlay Fixture B", "model": "WinPlay-B", "manufacturer": "Roylyl", "sourceVersion": "950.7.1", "bindingId": "binding-b" }
+  ],
+  "steps": [
+    { "id": "rotate-first-binding", "when": { "event": "session.generation.started", "generation": "current" }, "actions": [{ "type": "replaceIdentity", "target": "control", "identityId": "receiver-b", "generation": "current" }, { "type": "rotateNetwork", "profileId": "wpa2-b", "generation": "current" }] },
+    { "id": "rotate-second-profile", "when": { "event": "session.generation.started", "generation": "next" }, "actions": [{ "type": "replaceIdentity", "target": "control", "identityId": "receiver-a", "generation": "next" }, { "type": "rotateNetwork", "profileId": "sae", "generation": "next" }] },
+    { "id": "rotate-third-profile", "when": { "event": "session.generation.started", "generation": 3 }, "actions": [{ "type": "rotateNetwork", "profileId": "transition", "generation": 3 }] }
+  ],
+  "assertions": [
+    { "type": "eventCount", "event": "network.profile.rotated", "min": 3, "generation": "any" },
+    { "type": "eventOrder", "events": ["session.generation.started", "network.profile.rotated", "session.generation.started", "network.profile.rotated", "session.generation.started", "network.profile.rotated"], "generation": "any" },
+    { "type": "stepCompleted", "stepId": "rotate-first-binding" },
+    { "type": "stepCompleted", "stepId": "rotate-second-profile" },
+    { "type": "stepCompleted", "stepId": "rotate-third-profile" }
+  ],
+  "replay": [
+    { "afterMs": 0, "event": { "name": "session.generation.started", "generation": 1 } },
+    { "afterMs": 20, "event": { "name": "network.profile.rotated", "generation": 1, "attributes": { "profileId": "wpa2-b", "bindingId": "receiver-b", "rotation": 1 } } },
+    { "afterMs": 100, "event": { "name": "session.generation.started", "generation": 2 } },
+    { "afterMs": 120, "event": { "name": "network.profile.rotated", "generation": 2, "attributes": { "profileId": "sae", "bindingId": "receiver-a", "rotation": 2 } } },
+    { "afterMs": 200, "event": { "name": "session.generation.started", "generation": 3 } },
+    { "afterMs": 220, "event": { "name": "network.profile.rotated", "generation": 3, "attributes": { "profileId": "transition", "rotation": 3 } } }
+  ]
+}

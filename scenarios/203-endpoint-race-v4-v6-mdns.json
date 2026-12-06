@@ -1,0 +1,28 @@
+{
+  "schema": "winplay-bench/v1",
+  "id": "203-endpoint-race-v4-v6-mdns",
+  "seed": "mcarplay-203-endpoint-race-v1",
+  "timeoutMs": 5000,
+  "networkProfiles": [
+    { "id": "candidate-v4", "family": "ipv4", "ssid": "bench-network", "security": "wpa2", "channel": 36, "bindingId": "receiver-a", "endpoints": [{ "id": "v4", "address": "192.0.2.10", "port": 7000, "identityId": "wrong-first" }] },
+    { "id": "candidate-v6", "family": "ipv6", "ssid": "bench-network", "security": "wpa2", "channel": 36, "bindingId": "receiver-a", "endpoints": [{ "id": "v6", "address": "2001:db8::10", "port": 7000, "scopeId": 3, "identityId": "valid-later" }] },
+    { "id": "candidate-mdns", "family": "dual", "ssid": "bench-network", "security": "wpa2", "channel": 36, "bindingId": "receiver-a" }
+  ],
+  "receiverIdentitySets": [
+    { "id": "wrong-first", "name": "Wrong Receiver", "model": "Probe", "manufacturer": "Fixture", "sourceVersion": "1.0" },
+    { "id": "valid-later", "name": "WinPlay", "model": "WinPlay", "manufacturer": "Roylyl", "sourceVersion": "950.7.1" }
+  ],
+  "steps": [],
+  "assertions": [
+    { "type": "eventCount", "event": "endpoint.discovered", "min": 3 },
+    { "type": "eventCount", "event": "endpoint.probed", "min": 2 },
+    { "type": "eventOrder", "events": ["endpoint.discovered", "endpoint.probed", "endpoint.discovered", "endpoint.probed"], "generation": "any" }
+  ],
+  "replay": [
+    { "afterMs": 0, "event": { "name": "endpoint.discovered", "generation": 1, "transport": "discovery", "attributes": { "family": "ipv4", "identityId": "wrong-first", "candidate": "v4" } } },
+    { "afterMs": 20, "event": { "name": "endpoint.probed", "generation": 1, "transport": "rtsp-control", "attributes": { "identityId": "wrong-first", "accepted": false } } },
+    { "afterMs": 40, "event": { "name": "endpoint.discovered", "generation": 1, "transport": "discovery", "attributes": { "family": "ipv6", "scopePresent": true, "identityId": "valid-later", "candidate": "v6" } } },
+    { "afterMs": 60, "event": { "name": "endpoint.probed", "generation": 1, "transport": "rtsp-control", "attributes": { "identityId": "valid-later", "accepted": true } } },
+    { "afterMs": 80, "event": { "name": "endpoint.discovered", "generation": 1, "transport": "discovery", "attributes": { "family": "mdns", "candidate": "mdns-late" } } }
+  ]
+}

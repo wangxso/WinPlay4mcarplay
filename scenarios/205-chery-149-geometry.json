@@ -1,0 +1,18 @@
+{
+  "schema": "winplay-bench/v1",
+  "id": "205-chery-149-geometry",
+  "seed": "mcarplay-205-chery149-v1",
+  "timeoutMs": 5000,
+  "networkProfiles": [],
+  "receiverIdentitySets": [{ "id": "chery-tiggo", "name": "WinPlay", "model": "Tiggo", "manufacturer": "CHERY", "sourceVersion": "320.17.7" }],
+  "steps": [],
+  "assertions": [
+    { "type": "eventOrder", "events": ["rtsp.setup.completed", "video.config", "video.first-frame"], "generation": "current" },
+    { "type": "eventCount", "event": "video.config", "min": 1 }
+  ],
+  "replay": [
+    { "afterMs": 0, "event": { "name": "rtsp.setup.completed", "generation": 1, "transport": "rtsp-control" } },
+    { "afterMs": 50, "event": { "name": "video.config", "generation": 1, "transport": "video-tcp", "direction": "in", "bytes": 32, "attributes": { "sourceCanvas": "1920x720", "airplayVideo": "1280x720", "receiverCanvas": "1920x720", "stretch": true } } },
+    { "afterMs": 100, "event": { "name": "video.first-frame", "generation": 1, "transport": "video-tcp", "direction": "in", "bytes": 22500 } }
+  ]
+}

@@ -28,6 +28,7 @@ const runtime=path.join(resources,'node/node.exe'),dataDir=path.join(app.getPath
 const defaults={language:'system',resolutionMode:'preset',strictPixels:false,fullScreen:false,closeBehavior:'ask',autoReconnect:false,autoStartUsb:true,connectionType:'wireless',wirelessMode:'hotspot',lanSsid:'',lanPassword:'',lanChannel:36,lanNetworkInterface:'',lanAccessPointMac:'',width:1280,height:720,fps:60,theme:'system',displayId:0,audioEnabled:true,mediaVolume:1,callVolume:1,inputDevice:'',outputDevice:'',ssid:'',password:'',channel:0,targetBluetooth:'',lastBluetooth:'',targetUsb:'',lastUsb:'',networkInterface:'',testBenchProfile:'off',testBenchCrashIapLink:true,testBenchCrashTunnel130:true,testBenchMfi32SilentSeen:false,testBenchMfi20Accepted:false,testBenchStrictMbux:true};
 let systemMedia,tray,updates,startController,nativeMonitorRead,nativeMonitorEpoch=0,nativeMonitors=[],updatePromptOpen=false,videoHidden=false;
 let displaySaveRevision=0;
+let scenarioBenchScenario=null,scenarioBenchController=null,scenarioBenchLiveStarted=false,scenarioBenchReceiverStart=null;
 let wired={status:'idle',count:0},wiredScan,usbMonitor,autoUsbParent,wiredPhones=[];
 let videoClosePromptOpen=false,closePromptOpen=false,connectionEpoch=0,reconnecting=false;
 let settings={...defaults},main,video,engine,lastConfig,pendingFrames=[],videoReady=false,videoSized=false,videoDecoded=false,pendingVideoSettings,videoPixelSize,videoDisplayId,videoSizingTimer,running=false,closing=false;let diagnostics=[],stats={requested:60,attempt:60,receivedFps:0,decodedFps:0},cheryLastLoggedFrameSize='';
@@ -230,15 +231,32 @@ async function checkAutomaticUsb(){
  start({...settings},false,target).catch(()=>{});
 }
 function command(message){if(engine?.connected)engine.send(message)}
+function scenarioDirectory(){return app.isPackaged?path.join(app.getAppPath(),'scenarios'):path.join(root,'scenarios')}
+function readBenchScenario(file){const value=JSON.parse(fs.readFileSync(file,'utf8'));const {validateScenario}=require(path.join(engineRoot,'build/engine/bench/scenario.js'));return validateScenario(value)}
+function createScenarioController(virtual=false){const {BenchController}=require(path.join(engineRoot,'build/engine/bench/scenarioRunner.js'));const clock=virtual?new (require(path.join(engineRoot,'build/engine/bench/clock.js')).VirtualBenchClock)():undefined;return new BenchController({clock,onEvent:event=>send('scenario-bench-event',{event}),onTimeout:()=>scenarioBenchLiveStarted?stopScenarioReceiver():undefined,faultHooks:{action:(actionId,action,generation)=>command({command:'bench-install-action',actionId,action,generation}),release:(resource,generation)=>command({command:'bench-release-resource',resource,generation}),releaseAction:(actionId,resource,generation)=>command({command:'bench-release-action',actionId,resource,generation})}})}
+function listBenchScenarios(){const directory=scenarioDirectory();return fs.readdirSync(directory,{withFileTypes:true}).filter(entry=>entry.isFile()&&entry.name.endsWith('.json')).map(entry=>{try{const value=JSON.parse(fs.readFileSync(path.join(directory,entry.name),'utf8'));return {id:value.id,label:value.id,file:entry.name}}catch{return null}}).filter(Boolean)}
 let sessionEstablished=false,reconnectConfig,retiringReceiver;
 function retire(proc){const retirement={proc,promise:retireReceiver(proc).then(()=>true,error=>{log('接收进程退出失败',error.message);return false})};retiringReceiver=retirement;return retirement.promise}
 const passiveReconnect=new PassiveReconnect({attempt:async()=>{if(!settings.autoReconnect||closing||!reconnectConfig){passiveReconnect.cancel();return}log('连接诊断：自动重连开始');await start({...reconnectConfig,mediaVolume:settings.mediaVolume,callVolume:settings.callVolume,audioEnabled:settings.audioEnabled},true)},onWait:(seconds,attempt)=>{send('reconnect-wait',{seconds,attempt});log('无线连接已断开，等待自动重连','第'+attempt+'次尝试，将在'+seconds+'秒后检查网络和蓝牙。');updateTray()}});
 function passiveDisconnect(){const retry=settings.autoReconnect&&!closing&&reconnectConfig&&reconnectConfig.connectionType!=='wired'&&(sessionEstablished||passiveReconnect.active);sessionEstablished=false;if(engine){const previous=engine;engine=undefined;retire(previous)}stopped();if(retry)passiveReconnect.retry()}
 function stopped(){running=false;pendingVideoSettings=undefined;updateTray();closeVideo();stats={...stats,receivedFps:0,decodedFps:0,decodedWidth:0,decodedHeight:0};send('stopped');send('metrics',stats)}
 function stop(){passiveReconnect.cancel();sessionEstablished=false;reconnectConfig=undefined;connectionEpoch++;startController?.abort();startController=undefined;reconnecting=false;if(engine){const previous=engine;engine=undefined;retire(previous)}stopped()}
+async function stopScenarioReceiver(){
+ scenarioBenchLiveStarted=false;passiveReconnect.cancel();sessionEstablished=false;reconnectConfig=undefined;connectionEpoch++;startController?.abort();startController=undefined;reconnecting=false;
+ const pendingStart=scenarioBenchReceiverStart,proc=engine;
+ if(proc){
+  let timer;const exited=proc.exitCode!==null||proc.signalCode!==null?Promise.resolve(false):new Promise(resolve=>{proc.once('exit',()=>resolve(false));timer=setTimeout(()=>resolve(true),5000)});
+  try{if(proc.connected)proc.send({command:'stop'});else proc.kill()}catch{proc.kill()}
+  const timedOut=await exited;clearTimeout(timer);if(timedOut&&proc.exitCode===null&&proc.signalCode===null)proc.kill();
+  if(engine===proc){engine=undefined;await retire(proc)}else if(retiringReceiver?.proc===proc)await retiringReceiver.promise;
+ }
+ if(pendingStart)await pendingStart.catch(()=>{});
+ if(running)stopped();scenarioBenchReceiverStart=null;
+}
 function recordBenchEvent(profile,event,message){log('兼容性台架：'+message,JSON.stringify({profile,event}),true);send('bench-event',{profile,event,message})}
 function handleEngineMessage(msg){
- if(msg.type==='status')log(msg.status,msg.detail)
+ if(msg.type==='bench-observation'){if(scenarioBenchController)try{scenarioBenchController.publish(msg.event)}catch(error){log('Scenario bench observation rejected',error.message,true)};return}
+ else if(msg.type==='status')log(msg.status,msg.detail)
  else if(msg.type==='diagnostic')log(msg.status,msg.detail,true)
  else if(msg.type==='audio-config'){const o=msg.opts||{};log('连接诊断：音频格式已协商',JSON.stringify({stream:msg.id,codec:o.codec,clockRate:o.clockRate,channels:o.channels,media:!!o.media}),true);send(msg.type,msg)}
  else if(msg.type==='video-config'){if(lastConfig?.generation!==msg.generation)pendingFrames=[];lastConfig=msg;if(videoReady)video.webContents.send('event',msg)}
@@ -364,6 +382,62 @@ ipcMain.handle('call',async(event,op,arg)=>{checkSender(event);try{switch(op){
   save(next);settings=next;return {ok:true,settings:{...settings}};
  }
  case 'reset-test-bench':settings.testBenchMfi32SilentSeen=false;settings.testBenchMfi20Accepted=false;save();return {ok:true,settings:{...settings}};
+ case 'bench-list-scenarios':return {ok:true,scenarios:listBenchScenarios()};
+ case 'bench-load-builtin':{
+  if(scenarioBenchController&&(await scenarioBenchController.status()).state==='running')throw Error('请先结束当前场景运行');
+  const item=listBenchScenarios().find(value=>value.id===arg?.id);if(!item)throw Error('未找到该内置场景');
+  scenarioBenchScenario=readBenchScenario(path.join(scenarioDirectory(),item.file));scenarioBenchController=null;scenarioBenchLiveStarted=false;
+  return {ok:true,scenario:{id:scenarioBenchScenario.id,steps:scenarioBenchScenario.steps.map(step=>({id:step.id,manual:step.manual===true,when:step.when.event})),hasReplay:!!scenarioBenchScenario.replay}};
+ }
+ case 'bench-load-file':{
+  if(scenarioBenchController&&(await scenarioBenchController.status()).state==='running')throw Error('请先结束当前场景运行');
+  const selection=await dialog.showOpenDialog(main,{title:'选择 WinPlay 台架场景 JSON',filters:[{name:'WinPlay bench scenario',extensions:['json']}],properties:['openFile']});if(selection.canceled)return {ok:false,error:'已取消'};
+  scenarioBenchScenario=readBenchScenario(selection.filePaths[0]);scenarioBenchController=null;scenarioBenchLiveStarted=false;
+  return {ok:true,scenario:{id:scenarioBenchScenario.id,steps:scenarioBenchScenario.steps.map(step=>({id:step.id,manual:step.manual===true,when:step.when.event})),hasReplay:!!scenarioBenchScenario.replay}};
+ }
+ case 'bench-start-replay':{
+  if(!scenarioBenchScenario?.replay)throw Error('当前场景没有 replay 时间线');
+  if(scenarioBenchController&&(await scenarioBenchController.status()).state==='running')throw Error('已有台架运行正在执行');
+  scenarioBenchController=createScenarioController(true);scenarioBenchController.load(scenarioBenchScenario);
+  const evidence=await scenarioBenchController.runReplay({outputDir:path.join(dataDir,'bench-runs'),enabledFlags:['ui-replay','network-sockets-disabled']});
+  const status=await scenarioBenchController.status();return {ok:true,status,evidence};
+ }
+ case 'bench-start-live':{
+  if(!scenarioBenchScenario)throw Error('请先加载一个 JSON 场景');
+  if(!authExists())throw Error('请先导入 WinPlay 原有认证文件');
+  if(settings.connectionType==='wired')throw Error('实时场景台架目前要求使用无线接收端；请切换到无线后重试');
+  if(running)throw Error('请先停止当前普通接收，再从台架场景启动');
+  scenarioBenchController=createScenarioController(false);scenarioBenchController.load(scenarioBenchScenario);
+  await scenarioBenchController.start({outputDir:path.join(dataDir,'bench-runs'),generation:1,mcarplayCandidateSha:process.env.MCARPLAY_CANDIDATE_SHA,enabledFlags:['ui-live','receiver-events']});scenarioBenchLiveStarted=true;
+  const controller=scenarioBenchController;
+  scenarioBenchReceiverStart=start({...settings,benchScenarioId:scenarioBenchScenario.id,benchScenarioIdentities:scenarioBenchScenario.receiverIdentitySets,benchScenarioProfiles:scenarioBenchScenario.networkProfiles}).catch(async error=>{
+   log('Scenario bench receiver failed to start',error.message,true);scenarioBenchLiveStarted=false;
+   await controller.fail('receiver failed to start: '+String(error?.code||error?.message||'unknown error')).catch(()=>{});
+   send('scenario-bench-error',{error:error?.message||'实时接收端启动失败'});
+  });
+  return {ok:true,status:await scenarioBenchController.status()}
+ }
+ case 'bench-trigger-step':if(!scenarioBenchController)throw Error('台架场景尚未启动');await scenarioBenchController.trigger(String(arg?.stepId||''));return {ok:true,status:await scenarioBenchController.status()};
+ case 'bench-status':return {ok:true,scenario:scenarioBenchScenario?{id:scenarioBenchScenario.id,steps:scenarioBenchScenario.steps.map(step=>({id:step.id,manual:step.manual===true,when:step.when.event})),hasReplay:!!scenarioBenchScenario.replay}:null,status:scenarioBenchController?await scenarioBenchController.status():null};
+ case 'bench-mark-network-cancelled':{
+  if(!scenarioBenchController||(await scenarioBenchController.status()).state!=='running')throw Error('Start a live bench scenario before marking network cancellation');
+  const event=scenarioBenchController.publish({name:'network.cancelled',attributes:{source:'operator'}});
+  return {ok:true,event,status:await scenarioBenchController.status()};
+ }
+ case 'bench-complete':{
+  if(!scenarioBenchController)throw Error('台架场景尚未启动');
+  if(scenarioBenchLiveStarted)await stopScenarioReceiver();
+  const evidence=await scenarioBenchController.complete();
+  return {ok:true,status:await scenarioBenchController.status(),evidence};
+ }
+ case 'bench-stop':{
+  if(scenarioBenchLiveStarted)await stopScenarioReceiver();if(scenarioBenchController)await scenarioBenchController.stop();
+  return {ok:true,status:scenarioBenchController?await scenarioBenchController.status():null};
+ }
+ case 'bench-export-evidence':if(!scenarioBenchController)throw Error('没有可导出的台架证据');return {ok:true,evidence:await scenarioBenchController.exportEvidence()};
+ case 'bench-open-evidence':{
+  if(!scenarioBenchController)throw Error('没有可打开的台架证据');const evidence=await scenarioBenchController.exportEvidence();const error=await shell.openPath(evidence.directory);if(error)throw Error(error);return {ok:true,evidence};
+ }
  case 'restart':{if(!authExists())throw Error('请先导入认证文件');const target=selectedDisplay(),size=videoSize(settings,displayPixels(target));validateSettings({...resolveConnectionSettings(settings),width:size.width,height:size.height,targetBluetooth:settings.targetBluetooth||settings.lastBluetooth},{network:settings.wirelessMode!=='hotspot'});const snapshot={...settings};stop();const ticket=connectionEpoch+1;await start(snapshot);if(connectionEpoch!==ticket)return {ok:false,error:'重新连接已取消'};return {ok:true};}
  case 'show-video':if(!video||video.isDestroyed())throw Error('画面窗口尚未创建');if(!videoSized||!videoDecoded)throw Error('正在准备画面窗口');restoreVideo();return {ok:true};
  case 'open-auth':{const dir=path.join(dataDir,'authentication');fs.mkdirSync(dir,{recursive:true});const error=await shell.openPath(dir);if(error)throw Error(error);return {ok:true};}
@@ -386,7 +460,7 @@ ipcMain.handle('call',async(event,op,arg)=>{checkSender(event);try{switch(op){
  case 'download-update':{const url=updates.state().release?.installer;if(!url)throw Error('暂无适合当前架构的安装包，请查看发行说明');await shell.openExternal(url);return {ok:true};}
  case 'open-project':await shell.openExternal('https://github.com/Roylyl/WinPlay');return {ok:true};
  case 'open-donation-paypal':await shell.openExternal('https://paypal.me/RoyRoylyl');return {ok:true};
- case 'stop':stop();log('接收已停止');return {ok:true};
+ case 'stop':if(scenarioBenchLiveStarted){await stopScenarioReceiver();if(scenarioBenchController)await scenarioBenchController.stop()}else stop();log('接收已停止');return {ok:true};
  case 'displays':return await refreshDisplayCapabilities();
  case 'networks':{const mode=arg?.mode==='lan'?'lan':'hotspot',name=mode==='lan'?settings.lanNetworkInterface:settings.networkInterface,{listNetworks,networkGuidance}=require('./network-selection.cjs'),snapshot=await listNetworks({mode});return {...snapshot,mode,...networkGuidance(mode,name,snapshot)};}
  case 'settings-network':await shell.openExternal('ms-settings:network-status');return {ok:true};

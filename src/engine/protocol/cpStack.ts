@@ -79,6 +79,17 @@ const PCM_FORMAT: Record<number, { rate: number; channels: number }> = {
   0x8000: { rate: 48000, channels: 2 }
 }
 
+function idrNalType(raw:Buffer,codec:'h264'|'h265'):number|null {
+  for(let offset=0,count=0;offset+4<=raw.length&&count<4096;count++){
+    const size=raw.readUInt32BE(offset);offset+=4
+    if(size<1||offset+size>raw.length)return null
+    const type=codec==='h264'?(raw[offset]&0x1f):((raw[offset]>>1)&0x3f)
+    if(codec==='h264'&&type===5||codec==='h265'&&(type===19||type===20))return type
+    offset+=size
+  }
+  return null
+}
+
 // Generic DataStream (used for the iAP2-over-CarPlay tunnel) and the iAP channel UUID.
 const STREAM_TYPE_DATA = 130
 const IAP_DATASTREAM_UUID = 'E9459FD0-BCAD-4C45-820F-1E72447EF2F2'
@@ -166,6 +177,7 @@ interface CpSession {
   pendingEvents: Buffer[]
   recordResponseSent: boolean
   eventCseq: number
+  pendingTouchCseqs: Set<number>
   pendingChangeModesCseq: number | null
   screenOwnedByAccessory: boolean
   screenTornDown: boolean
@@ -224,7 +236,15 @@ export class CpStack extends EventEmitter {
     if (!entry) return
     entry.started(firstSample)
     this.emit('audio-active', entry.prof, true)
+    this._benchEvent('audio.first-packet', 'audio-udp', 'in', { streamId: id, firstSample })
   }
+
+  private _benchEvent(name: string, transport?: string, direction?: string, attributes?: Record<string, string | number | boolean | null>): void {
+    if (!this.cfg.benchScenario) return
+    this.emit('bench-observation', { name, generation: this.cfg.benchGeneration ?? 0, ...(transport ? { transport } : {}), ...(direction ? { direction } : {}), ...(attributes ? { attributes } : {}) })
+  }
+
+  setBenchGeneration(generation:number):void { this.cfg.benchGeneration=generation }
 
   stop(): void {
     this._closing = true
@@ -232,6 +252,26 @@ export class CpStack extends EventEmitter {
     // so its session count drops and the network-session watcher can reconnect).
     for (const sock of [...this._conns]) sock.destroy()
     this._conns.clear()
+  }
+
+  /** Apply a generation-scoped transport close requested by the opt-in bench runner. */
+  closeBenchTransport(transport: string, mode: string): void {
+    if (!this.cfg.benchScenario) return
+    for (const session of this._sessionSock.keys()) {
+      if (transport === 'video-tcp') {
+        if (mode === 'blackhole') session.screen?.setPaused(true)
+        else session.screen?.closeTransport(mode as 'fin'|'eof'|'rst'|'blackhole')
+      } else if (transport === 'audio-udp') {
+        if (mode === 'blackhole') for (const item of session.audioMeta) setAudioReceiverActive(item.receiverId, false)
+        else for (const item of [...session.audioMeta]) this._closeAudio(item)
+      } else if (transport === 'touch-hid') {
+        if (mode === 'blackhole') {if(session.eventSock)(session.eventSock as any).__benchBlackholed=true;session.eventSock?.pause()}
+        else if(mode==='fin'||mode==='eof')session.eventSock?.end()
+        else session.eventSock?.destroy()
+      } else if (transport === 'discovery') {
+        // Discovery is owned by run.ts and is not a CP session socket.
+      }
+    }
   }
 
   /** Adopt an already-accepted control connection (WinPlay owns the TCP17000 listener). */
@@ -261,6 +301,7 @@ export class CpStack extends EventEmitter {
       eventSock: null,
       eventCipher: null,
       eventCseq: 0,
+      pendingTouchCseqs: new Set(),
       pendingChangeModesCseq: null,
       screenOwnedByAccessory: false,
       screenTornDown: false,
@@ -303,31 +344,33 @@ export class CpStack extends EventEmitter {
         const { messages, rest } = parseMessages(acc)
         acc = Buffer.concat([rest])
         for (const req of messages) {
-          if (sock.destroyed || this._closing || session.closed) return
-          session.lastCtrlReadNs = process.hrtime.bigint()
-          let out: Buffer
-          try {
-            const response=await this._handle(req, session);
-            if (sock.destroyed || this._closing) return
-            if(req.method!=='OPTIONS'&&!req.path.endsWith('/feedback'))this.emit('protocol-state','控制请求',req.method+' '+(['auth-setup','pair-setup','pair-verify','info','command'].find(p=>req.path.endsWith('/'+p))||'session')+' HTTP/RTSP '+(response.status||200));
-            out = buildResponse(req, response)
-          } catch (e) {
-            console.warn(`[cpStack] handler error for ${req.method} ${req.path}:`, e)
-            this.emit('protocol-state','控制请求失败',req.method+' '+((e as any).code||'handler-error'));
-            out = buildResponse(req, { status: 500 })
+          const handleRequest=async()=>{
+            if(sock.destroyed||this._closing||session.closed)return
+            session.lastCtrlReadNs=process.hrtime.bigint()
+            let out:Buffer
+            try{
+              const response=await this._handle(req,session)
+              if(sock.destroyed||this._closing)return
+              if(req.method!=='OPTIONS'&&!req.path.endsWith('/feedback'))this.emit('protocol-state','控制请求',req.method+' '+(['auth-setup','pair-setup','pair-verify','info','command'].find(p=>req.path.endsWith('/'+p))||'session')+' HTTP/RTSP '+(response.status||200))
+              out=buildResponse(req,response)
+            }catch(e){
+              console.warn(`[cpStack] handler error for ${req.method} ${req.path}:`,e)
+              this.emit('protocol-state','控制请求失败',req.method+' '+((e as any).code||'handler-error'))
+              out=buildResponse(req,{status:500})
+            }
+            const wire=session.cipher?session.cipher.encrypt(out):out
+            const writeResponse=(payload:Buffer)=>{
+              if(req.method==='RECORD')sock.write(payload,()=>{if(!sock.destroyed)this._recordResponseWritten(session)})
+              else if(req.method==='TEARDOWN'&&session.endRequested)sock.write(payload,()=>setImmediate(()=>this._notifySessionEnded(session)))
+              else sock.write(payload)
+            }
+            if(this.cfg.benchScenario&&this.cfg.benchFault)await this.cfg.benchFault('rtsp-control','out',this.cfg.benchGeneration??0,wire,writeResponse,req.method,req.path)
+            else writeResponse(wire)
+            if(!session.cipher&&session.pairVerify.controlKeys){const k=session.pairVerify.controlKeys;session.cipher=new ControlCipher(k.readKey,k.writeKey);console.log('[cpStack] control channel encrypted')}
           }
-          const wire=session.cipher ? session.cipher.encrypt(out) : out
-          if(req.method==='RECORD')sock.write(wire,()=>{if(!sock.destroyed)this._recordResponseWritten(session)})
-          else if (req.method === 'TEARDOWN' && session.endRequested) {
-            // Queue the reply first. The host may stop the stack when notified.
-            sock.write(wire, () => setImmediate(() => this._notifySessionEnded(session)))
-          } else sock.write(wire)
-          // pair-verify M4 is answered in plaintext; encryption starts on the next message.
-          if (!session.cipher && session.pairVerify.controlKeys) {
-            const k = session.pairVerify.controlKeys
-            session.cipher = new ControlCipher(k.readKey, k.writeKey)
-            console.log('[cpStack] control channel encrypted')
-          }
+          const fault=this.cfg.benchScenario&&this.cfg.benchFault
+          if(fault){const payload=Buffer.from(`${req.method} ${req.path}\r\nCSeq: ${req.headers.cseq??''}`,'utf8');await fault('rtsp-control','in',this.cfg.benchGeneration??0,payload,handleRequest,req.method,req.path)}
+          else await handleRequest()
         }
       }).catch(()=>{this.emit('error',new Error('Invalid encrypted CarPlay control message'));sock.destroy()}).finally(()=>{queuedBytes-=chunk.length})
     })
@@ -477,6 +520,7 @@ export class CpStack extends EventEmitter {
     console.log(`[cpStack] TEARDOWN streams ${types.join(',')}`)
     for (const type of types) {
       if (type === STREAM_TYPE_MAIN_SCREEN) {
+        this._benchEvent('rtsp.teardown.request', 'rtsp-control', 'in', { streamType: type })
         session.mainStreamReady = false
         session.screenTornDown = true
         session.screenSuspendedByHost = session.screenOwnedByAccessory
@@ -489,6 +533,7 @@ export class CpStack extends EventEmitter {
       }
       const idx = session.audioMeta.findIndex((m) => m.type === type)
       if (idx < 0) continue
+      this._benchEvent('audio.closed', 'audio-udp', 'in', { streamType: type })
       const [m] = session.audioMeta.splice(idx, 1)
       this._closeAudio(m)
     }
@@ -496,6 +541,8 @@ export class CpStack extends EventEmitter {
   }
 
   private async _handle(req: RtspRequest, session: CpSession): Promise<RtspResponse> {
+    if (req.method === 'SETUP') this._benchEvent('rtsp.setup.request', 'rtsp-control', 'in')
+    if (req.method === 'RECORD') this._benchEvent('rtsp.record.request', 'rtsp-control', 'in')
     // /feedback and OPTIONS are keepalive chatter (once a second); suppressed
     // from the log too. Everything else is worth a line.
     const chatty = req.method === 'OPTIONS' || req.path.toLowerCase().endsWith('/feedback')
@@ -525,6 +572,7 @@ export class CpStack extends EventEmitter {
       // the bring-up ~5s on a POST /command sent before RECORD). Push the initial
       // night mode now, not on event-channel connect.
       this.emit('session-active', this._normHost(session.peerHost));
+      this._benchEvent('rtsp.record.completed', 'rtsp-control', 'in')
       
       return { status: 200 }
     }
@@ -536,13 +584,25 @@ export class CpStack extends EventEmitter {
     const path = req.path.toLowerCase()
 
     if (path.endsWith('/pair-setup')) {
-      const body = session.pairSetup.handle(req.body)
-      return { headers: { 'Content-Type': PAIRING_CONTENT_TYPE }, body }
+      try {
+        const body = session.pairSetup.handle(req.body)
+        this._benchEvent('pair.setup.completed', 'rtsp-control', 'in')
+        return { headers: { 'Content-Type': PAIRING_CONTENT_TYPE }, body }
+      } catch (error) {
+        this._benchEvent('pairing.rejected', 'rtsp-control', 'in', { stage: 'pair-setup' })
+        throw error
+      }
     }
 
     if (path.endsWith('/pair-verify')) {
-      const body = session.pairVerify.handle(req.body)
-      return { headers: { 'Content-Type': PAIRING_CONTENT_TYPE }, body }
+      try {
+        const body = session.pairVerify.handle(req.body)
+        this._benchEvent('pair.verify.completed', 'rtsp-control', 'in')
+        return { headers: { 'Content-Type': PAIRING_CONTENT_TYPE }, body }
+      } catch (error) {
+        this._benchEvent('pairing.rejected', 'rtsp-control', 'in', { stage: 'pair-verify' })
+        throw error
+      }
     }
 
     if (path.endsWith('/auth-setup')) {
@@ -754,6 +814,7 @@ export class CpStack extends EventEmitter {
         if (type === STREAM_TYPE_MAIN_SCREEN) {
           const resumedAfterHostTake = session.screenTornDown
           respStreams.push({ type, dataPort: await this._setupScreen(sd, session) })
+          this._benchEvent('rtsp.setup.completed', 'rtsp-control', 'in', { streamType: type })
           if (resumedAfterHostTake) {
             this.emit('test-bench-event', {
               code: 'mbux-main-screen-setup',
@@ -770,6 +831,7 @@ export class CpStack extends EventEmitter {
         ) {
           console.log(`[cpStack] SETUP audio stream type ${type}`)
           respStreams.push(await this._setupAudio(sd, session, type))
+          this._benchEvent('audio.setup', 'audio-udp', 'in', { streamType: type })
         } else if (type === STREAM_TYPE_DATA) {
           if (session.recordResponseSent && this.cfg.testBench?.crashOnTunnelType130) {
             this.emit('test-bench-fault', { kind: 'tunnel-type-130' })
@@ -829,6 +891,7 @@ export class CpStack extends EventEmitter {
     if (keepAlivePort) resp.keepAlivePort = keepAlivePort
     resp.enabledFeatures = setupEnabledFeatures(this.cfg)
     session.setupComplete = true
+    this._benchEvent('rtsp.setup.completed', 'rtsp-control', 'in', { scope: 'session' })
     return { headers: { 'Content-Type': PLIST_CONTENT_TYPE }, body: encodeBplist(resp) }
   }
 
@@ -906,9 +969,12 @@ export class CpStack extends EventEmitter {
         down: c.down
       }))
     )
+    this._benchEvent('touch.sent', 'touch-hid', 'out', { contactCount: contacts.length, bytes: report.length })
     this._sendEventCommand(
       s,
-      encodeBplist({ type: 'hidSendReport', uuid: TOUCH_HID_UID.toString(16), hidReport: report })
+      encodeBplist({ type: 'hidSendReport', uuid: TOUCH_HID_UID.toString(16), hidReport: report }),
+      cseq => s.pendingTouchCseqs.add(cseq),
+      'touch-hid'
     )
   }
 
@@ -963,6 +1029,7 @@ export class CpStack extends EventEmitter {
   private _onEventMessage(session: CpSession, msg: RtspRequest): void {
     if (msg.method.startsWith('RTSP/') || msg.method.startsWith('HTTP/')) {
       const cseq = Number(msg.headers.cseq)
+      if (session.pendingTouchCseqs?.delete(cseq) && msg.path === '200') this._benchEvent('touch.round-trip', 'touch-hid', 'in', { cseq })
       if (session.pendingChangeModesCseq !== null && cseq === session.pendingChangeModesCseq) {
         let ok = false
         let detail = ''
@@ -992,15 +1059,23 @@ export class CpStack extends EventEmitter {
       return
     }
     let decoded = ''
+    let eventBody: unknown
     if (msg.body.length) {
       try {
-        decoded = ` ${JSON.stringify(decodeBplist(msg.body))}`
+        eventBody = decodeBplist(msg.body)
+        decoded = ` ${JSON.stringify(eventBody)}`
       } catch {
         decoded = ` (${msg.body.length}B non-plist body)`
       }
     }
+    if (eventBody && typeof eventBody === 'object' && (eventBody as Record<string, unknown>).type === 'modesChanged') {
+      const params = (eventBody as Record<string, unknown>).params
+      const screen = params && typeof params === 'object' ? Number((params as Record<string, unknown>).screen) : undefined
+      this._benchEvent('mode.changed', 'rtsp-control', 'in', { screen: Number.isFinite(screen) ? screen! : -1 })
+    }
     console.log(`[cpStack] event < ${msg.method} ${msg.path}${decoded}`)
     if (!session.eventSock || !session.eventCipher) return
+    if((session.eventSock as any).__benchBlackholed)return
     session.eventSock.write(session.eventCipher.encrypt(buildResponse(msg, { status: 200 })))
   }
 
@@ -1013,7 +1088,7 @@ export class CpStack extends EventEmitter {
     this._openIapMessageRelay(session)
   }
 
-  private _sendEventCommand(s: CpSession, body: Buffer, beforeWrite?: (cseq: number) => void): number | null {
+  private _sendEventCommand(s: CpSession, body: Buffer, beforeWrite?: (cseq: number) => void, benchTransport?: string): number | null {
     if(!s.recordResponseSent||!s.eventSock||!s.eventCipher){if(s.pendingEvents.length>=64)throw new Error('事件通道发送队列超限');s.pendingEvents.push(body);return null}
     s.eventCseq++
     beforeWrite?.(s.eventCseq)
@@ -1023,7 +1098,12 @@ export class CpStack extends EventEmitter {
       `Content-Length: ${body.length}\r\n` +
       `CSeq: ${s.eventCseq}\r\n\r\n`
     const msg = Buffer.concat([Buffer.from(head, 'utf8'), body])
-    s.eventSock.write(s.eventCipher.encrypt(msg))
+    const encrypted=s.eventCipher.encrypt(msg)
+    if((s.eventSock as any).__benchBlackholed)return s.eventCseq
+    if(benchTransport&&this.cfg.benchFault){
+      const result=this.cfg.benchFault(benchTransport,'out',this.cfg.benchGeneration??0,encrypted,payload=>{if(s.eventSock&&!s.eventSock.destroyed&&!(s.eventSock as any).__benchBlackholed)s.eventSock.write(payload)})
+      if(result&&typeof(result as Promise<boolean>).catch==='function')void(result as Promise<boolean>).catch(error=>this.emit('protocol-state','台架故障注入失败',error instanceof Error?error.message:String(error)))
+    }else s.eventSock.write(encrypted)
     return s.eventCseq
   }
 
@@ -1145,7 +1225,9 @@ export class CpStack extends EventEmitter {
       latencyMs: audioLatencyMs > 0 ? audioLatencyMs : 1000,
       // audioType 3 is the buffered media stream, the others take the short path
       realtime: prof.audioType !== 3,
-      device: this.cfg.audioDevice?.() || undefined
+      device: this.cfg.audioDevice?.() || undefined,
+      benchGeneration: this.cfg.benchGeneration ?? 0,
+      benchFault: this.cfg.benchFault
     }
     const receiver = await openAudioReceiver(key, audioOpts, (id, firstSample) => this._audioStarted(id, firstSample))
     this._ensureSessionOpen(session, () => closeAudioReceiver(receiver.streamId))
@@ -1269,14 +1351,16 @@ export class CpStack extends EventEmitter {
     )
     const codec = this.cfg.hevc ? 'h265' : 'h264'
     const resumedAfterHostTake = !isCluster && session.screenTornDown
-    const screen = new ScreenStream(key)
+    const screen = new ScreenStream(key, this.cfg.benchFault ? (direction,payload,forward)=>this.cfg.benchFault!('video-tcp',direction,this.cfg.benchGeneration??0,payload,forward) : undefined)
     const codecEvent = isCluster ? 'cluster-video-codec' : 'video-codec'
     const configEvent = isCluster ? 'cluster-video-config' : 'video-config'
     const frameEvent = isCluster ? 'cluster-video-frame' : 'video-frame'
     let firstFrame = true
+    let screenCodec:'h264'|'h265'='h264'
     // The stream announces its real codec from the config atom; emit it once, before any
     // frame, so the Windows renderer configures its decoder.
     screen.on('codec', (c: 'h264' | 'h265') => {
+      screenCodec=c
       if (isCluster) {
         if (!session.clusterCodecEmitted) {
           this.emit(codecEvent, c)
@@ -1288,22 +1372,30 @@ export class CpStack extends EventEmitter {
       }
     })
     // config carries the codec_data record; frames carry the decrypted length-prefixed NALs.
-    screen.on('config', (codecData: Buffer) => this.emit(configEvent, codecData))
+    screen.on('config', (codecData: Buffer) => {
+      this.emit(configEvent, codecData)
+      if (!isCluster) this._benchEvent('video.config', 'video-tcp', 'in', { bytes: codecData.length })
+    })
     screen.on('frame', (raw: Buffer): void => {
       session.lastPeerReadNs=process.hrtime.bigint()
       if (firstFrame) {
         firstFrame = false
+        if (!isCluster) this._benchEvent('video.first-frame', 'video-tcp', 'in', { bytes: raw.length })
         if (!isCluster && !session.mainStreamReady) {
           session.mainStreamReady = true
           if (this._clusterWantActive) this._activateClusterStream(session)
         }
       }
       this.emit(frameEvent, raw)
+      if (!isCluster) this._benchEvent('video.frame', 'video-tcp', 'in', { bytes: raw.length })
+      if (!isCluster) { const nalType=idrNalType(raw,screenCodec);if(nalType!==null)this._benchEvent('video.keyframe.idr','video-tcp','in',{nalType,bytes:raw.length}) }
     })
     screen.on('connected',()=>this.emit('protocol-state','视频TCP通道已连接',''))
     if (resumedAfterHostTake) screen.on('connected', () => this.emit('test-bench-event', { code: 'mbux-video-tcp-connected' }))
+    if (!isCluster) screen.on('connected', () => this._benchEvent('video.tcp.connected', 'video-tcp', 'in'))
     screen.on('receive-error',s=>this.emit('protocol-state',s,''))
     screen.on('ended',()=>{
+      if (!isCluster) this._benchEvent('video.tcp.closed', 'video-tcp', 'in')
       if (!isCluster && this._mainScreensTornDown.has(screen)) this.emit('test-bench-event', { code: 'mbux-video-tcp-closed' })
       this.emit(isCluster?'cluster-video-ended':'video-ended')
     })

@@ -16,27 +16,32 @@ type Pending={seq:number;session:number;data:Buffer;time:number;retries:number}
 export class IapLink extends EventEmitter {
  private buffer=Buffer.alloc(0);private csmbuf=Buffer.alloc(0);private seq=99;private ack=0;private state='detect'
  private acknowledgmentsSuppressed=false
+ private suppressedAckCount=0
+ private benchBlackholed=false
  private pending:Pending[]=[];private queue:{session:number;data:Buffer}[]=[];private outOfOrder=new Map<number,{session:number;data:Buffer}>()
  private timer:NodeJS.Timeout;private writer:(b:Buffer)=>void;private lastNegotiate=0;private began=Date.now()
  private maxOutgoing=30;private maxLen=65535;private timeout=4000;private maxRetries=4
- constructor(private stream:Duplex,private options={initiate:false,zeroAck:false}){super();this.writer=b=>stream.write(b);stream.on('data',b=>this.feed(b));stream.on('error',()=>this.fail('iAP2传输错误'));stream.on('end',()=>this.transportClosed());stream.on('close',()=>this.transportClosed());this.writer(marker);this.timer=setInterval(()=>this.tick(),100);if(options.initiate){this.state='negotiate';this.sync()}}
+ constructor(private stream:Duplex,private options={initiate:false,zeroAck:false}){super();this.writer=b=>{if(!this.benchBlackholed)stream.write(b)};stream.on('data',b=>this.feed(b));stream.on('error',()=>this.fail('iAP2传输错误'));stream.on('end',()=>this.transportClosed());stream.on('close',()=>this.transportClosed());this.writer(marker);this.timer=setInterval(()=>this.tick(),100);if(options.initiate){this.state='negotiate';this.sync()}}
  private transportClosed(){if(this.state==='dead')return;this.close();this.emit('transport-closed')}
  suppressAcknowledgments(){this.acknowledgmentsSuppressed=true}
- setWriter(writer:(b:Buffer)=>void){this.writer=writer}
+ suppressNextAcknowledgments(count:number){this.suppressedAckCount=Math.min(10000,this.suppressedAckCount+Math.max(0,Math.trunc(count)))}
+ setBenchBlackhole(){this.benchBlackholed=true}
+ setWriter(writer:(b:Buffer)=>void){this.writer=b=>{if(!this.benchBlackholed)writer(b)}}
+ private writeAck(){if(this.suppressedAckCount>0){this.suppressedAckCount--;return}this.writer(packet(64,this.seq,this.ack,0))}
  private sync(){const payload=Buffer.from(this.options.zeroAck?[1,4,255,255,0,0,0,0,0,0,10,0,2,11,2,1,12,1,2]:[1,4,255,255,15,160,1,244,4,3,10,0,2,11,2,1,12,1,2]);this.writer(packet(128,this.seq,this.ack,0,payload));this.lastNegotiate=Date.now()}
  private fail(reason:string){if(this.state==='dead')return;this.close();this.emit('failed',reason)}
  private tick(){const now=Date.now();if(this.state==='detect'){if(now-this.began>15000)return this.fail('iAP2检测超时');if(now-this.lastNegotiate>1000){this.writer(marker);this.lastNegotiate=now}}else if(this.state==='negotiate'){if(now-this.began>20000)return this.fail('iAP2链路协商超时');if(now-this.lastNegotiate>500)this.sync()}else if(this.state==='normal'){for(const p of this.pending){if(now-p.time>=this.timeout){if(++p.retries>this.maxRetries)return this.fail('iAP2确认超时');p.time=now;this.writer(packet(64,p.seq,this.ack,p.session,p.data))}}}}
- feed(chunk:Buffer){if(this.state==='dead')return;this.buffer=Buffer.concat([this.buffer,chunk]);if(this.buffer.length>2*1024*1024)return this.fail('iAP2接收缓冲超限');
+ feed(chunk:Buffer){if(this.state==='dead'||this.benchBlackholed)return;this.buffer=Buffer.concat([this.buffer,chunk]);if(this.buffer.length>2*1024*1024)return this.fail('iAP2接收缓冲超限');
   if(this.state==='detect'){if(this.buffer.length<6)return;if(!this.buffer.subarray(0,6).equals(marker))return this.fail('设备未回应iAP2检测标记');this.buffer=this.buffer.subarray(6);this.state='negotiate';this.sync()}
   if(this.state==='negotiate'&&this.buffer.length>=6&&this.buffer.subarray(0,6).equals(marker))this.buffer=this.buffer.subarray(6)
   while(this.buffer.length>=9){if(this.buffer.readUInt16BE(0)!==0xff5a){this.buffer=this.buffer.subarray(1);continue}const len=this.buffer.readUInt16BE(2);if(len<9)return this.fail('iAP2包长度无效');if(this.buffer.length<len)return;const b=this.buffer.subarray(0,len);this.buffer=this.buffer.subarray(len);if(checksum(b.subarray(0,9))!==0||len>9&&checksum(b.subarray(9))!==0)continue;
    const ctrl=b[4],seq=b[5],ack=b[6],sid=b[7],data=len>9?b.subarray(9,-1):undefined;
    if(this.acknowledgmentsSuppressed)continue
    if(ctrl&16)return this.fail('iPhone重置iAP2链路');
-   if(ctrl&128){if(!data||data.length<10||data[0]!==1)return this.fail('无效的iAP2同步参数');this.maxOutgoing=Math.max(1,Math.min(64,data[1]));this.maxLen=Math.max(64,data.readUInt16BE(2));this.timeout=data.readUInt16BE(4);this.maxRetries=data[8];this.ack=seq;this.writer(packet(64,this.seq,this.ack,0))}
+   if(ctrl&128){if(!data||data.length<10||data[0]!==1)return this.fail('无效的iAP2同步参数');this.maxOutgoing=Math.max(1,Math.min(64,data[1]));this.maxLen=Math.max(64,data.readUInt16BE(2));this.timeout=data.readUInt16BE(4);this.maxRetries=data[8];this.ack=seq;this.writeAck()}
    if(ctrl&64){this.pending=this.pending.filter(p=>((ack-p.seq)&255)>127);if(this.state==='negotiate'){this.state='normal';this.emit('ready')}this.flush()}
    if(ctrl&32&&data){for(const p of this.pending){if(!data.includes(p.seq)){this.writer(packet(64,p.seq,this.ack,p.session,p.data));p.time=Date.now()}}}
-   if((ctrl&~64)===0&&data){const distance=(seq-this.ack)&255;if(distance===1){this.ack=seq;this.deliver(sid,data);while(this.outOfOrder.has((this.ack+1)&255)){const next=(this.ack+1)&255,v=this.outOfOrder.get(next)!;this.outOfOrder.delete(next);this.ack=next;this.deliver(v.session,v.data)}}else if(distance>1&&distance<128&&this.outOfOrder.size<64){this.outOfOrder.set(seq,{session:sid,data});this.writer(packet(32,this.seq,this.ack,0,Buffer.from([...this.outOfOrder.keys()])))}if(!this.acknowledgmentsSuppressed)this.writer(packet(64,this.seq,this.ack,0))}
+   if((ctrl&~64)===0&&data){const distance=(seq-this.ack)&255;if(distance===1){this.ack=seq;this.deliver(sid,data);while(this.outOfOrder.has((this.ack+1)&255)){const next=(this.ack+1)&255,v=this.outOfOrder.get(next)!;this.outOfOrder.delete(next);this.ack=next;this.deliver(v.session,v.data)}}else if(distance>1&&distance<128&&this.outOfOrder.size<64){this.outOfOrder.set(seq,{session:sid,data});this.writer(packet(32,this.seq,this.ack,0,Buffer.from([...this.outOfOrder.keys()])))}if(!this.acknowledgmentsSuppressed)this.writeAck()}
   }
  }
  private deliver(sid:number,data:Buffer){if(sid===12){this.emit('file',data);return}if(sid!==10)return;this.csmbuf=Buffer.concat([this.csmbuf,data]);while(this.csmbuf.length>=6){if(this.csmbuf.readUInt16BE(0)!==0x4040)return this.fail('iAP2控制消息标记无效');const len=this.csmbuf.readUInt16BE(2);if(len<6)return this.fail('iAP2控制消息长度无效');if(this.csmbuf.length<len)return;const b=this.csmbuf.subarray(0,len);this.csmbuf=this.csmbuf.subarray(len);this.emit('csm',b.readUInt16BE(4),fields(b.subarray(6)))}}
@@ -45,7 +50,7 @@ export class IapLink extends EventEmitter {
  close(){this.state='dead';clearInterval(this.timer);this.pending=[];this.queue=[];this.stream.destroy()}
 }
 export type Handoff={ssid:string;password:string;channel:number;btMac:string;apMac:string;host:string;port:number;pk:string;serial:string;receiverName?:string;receiverModel?:string;receiverManufacturer?:string;receiverSourceVersion?:string;accessoryVersion?:string}
-type AccessoryOptions={bootstrap?:boolean;canStart?:()=>boolean;testBenchMfiMode?:'silence-32'|'expect-20'}
+type AccessoryOptions={bootstrap?:boolean;canStart?:()=>boolean;testBenchMfiMode?:'silence-32'|'expect-20';benchScenario?:boolean}
 export function wirelessCarPlayAvailable(p:Map<number,Buffer>):boolean {
  try {const group=p.get(1);if(!group)return false;const available=fields(group).get(0);return available?.length===1&&available[0]===1}catch{return false}
 }
@@ -80,12 +85,12 @@ export class Accessory extends EventEmitter {
  private async receive(id:number,p:Map<number,Buffer>){
   if(this.closed)return
   if(id===0x1d00){this.link.send(identification(this.cfg));return}
-  if(id===0x1d03){this.emit('failed','iPhone拒绝配件识别参数：'+[...p.keys()].join(','));return}
-  if(id===0x1d02){this.stage='authenticate';this.emit('status','iPhone已接受配件识别');return}
+  if(id===0x1d03){if(this.options.benchScenario)this.emit('bench-observation',{name:'pairing.rejected',transport:'iap-rfcomm',direction:'in',attributes:{stage:'identification'}});this.emit('failed','iPhone拒绝配件识别参数：'+[...p.keys()].join(','));return}
+  if(id===0x1d02){this.stage='authenticate';if(this.options.benchScenario)this.emit('bench-observation',{name:'iap.identification.accepted',direction:'in'});this.emit('status','iPhone已接受配件识别');return}
   if(id===0xaa00&&this.stage==='authenticate'){const certificate=await this.signer.certificate();if(!this.closed)this.send(0xaa01,[param(0,certificate)]);return}
   if(id===0xaa02&&this.stage==='authenticate'){const challenge=p.get(0),legacy20=(this.options.testBenchMfiMode==='expect-20'||this.options.testBenchMfiMode==='silence-32')&&challenge?.length===20;if(!challenge||(!legacy20&&challenge.length!==32))throw new Error('挑战长度错误');const signer=legacy20?this.signer.signLegacy:this.signer.sign;if(!signer)throw new Error('当前认证材料不支持20字节MFi2挑战');const signature=await signer.call(this.signer,challenge);if(!this.closed){this.send(0xaa03,[param(0,signature)]);if(legacy20)this.emit('test-bench-event',{code:'mfi-20-accepted',length:20})}return}
   if(id===0xaa04){this.emit('failed','iPhone拒绝MFi认证材料');return}
-  if(id===0xaa05&&this.stage==='authenticate'){this.authenticated=true;this.stage='ready';clearTimeout(this.deadline);this.emit('status','MFi认证已通过，等待CarPlay请求');
+  if(id===0xaa05&&this.stage==='authenticate'){this.authenticated=true;this.stage='ready';clearTimeout(this.deadline);if(this.options.benchScenario)this.emit('bench-observation',{name:'iap.authentication.completed',direction:'in'});this.emit('status','MFi认证已通过，等待CarPlay请求');
    this.send(0x5000,[param(0,Buffer.concat([0,1,4,6,12,26].map(n=>param(n)))),param(1,Buffer.concat([0,1,7,12,13,16].map(n=>param(n))))]);
    this.send(0x5200);this.send(0xae00,[param(3),param(4),param(5)]);this.send(0x4157,[param(0),param(3),param(4)]);this.send(0x4154,[param(0),param(1),param(2),param(3),param(4),param(10)]);return}
   if(!this.authenticated)return

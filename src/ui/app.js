@@ -3,6 +3,7 @@ const $=id=>document.getElementById(id);
 let config,running=false,toastTimer,artUrl='',playing={},locale='zh-CN',updateState={},displayItems=[],displayLoading=true,displayRequest=0,displaySaveRequest=0,resolutionChoice,networkRequest=0,networkReadRequest=0,networkReadBusy=false,mediaFormat,displayError='',displayDraft,lastReceiverStatus='';
 const logs=[],pendingSaves=new Set(),networkEdits=new Map();
 let networkInfo=null,networkBusy=false,benchLastResult='',benchVideoObservation=null,benchEvents=[];
+let scenarioBenchScenario=null,scenarioBenchEvents=[],scenarioBenchStatus={};
 const t=source=>WinPlayI18n.translate(source,config?.language||'system',locale);
 function formatText(source,values={}){return t(source).replace(/\{(\w+)\}/g,(_,key)=>String(values[key]??''))}
 function resultDetail(source){return source.split('；').map(t).join(WinPlayI18n.resolveLanguage(config?.language||'system',locale)==='en'?'; ':'；')}
@@ -221,6 +222,22 @@ function renderBench(){
   text('bench-mbux-progress',benchEvents.length?benchEvents.slice(-8).map(event=>event.message||event.code).join('\n'):'等待连接与台架事件；首次画面正常后，点“模拟主页键 / 收回主屏”。');$('bench-mbux-progress').hidden=profile!=='mbux-main-screen';
   text('bench-chery-observed',benchVideoObservation?'\u5b9e\u9645\u6536\u5230\u7684 AirPlay \u89c6\u9891\uff1a{width}\u00d7{height}':'\u7b49\u5f85\u89e3\u7801\u89c6\u9891\uff1b\u6536\u5230\u540e\u663e\u793a\u5b9e\u9645 AirPlay \u5c3a\u5bf8\u3002',benchVideoObservation||{});
 }
+function renderScenarioBench(statusValue){
+  const node=$('scenario-bench-id');if(!node)return;
+  text('scenario-bench-id',scenarioBenchScenario?.id||'尚未加载场景');
+  if(statusValue)scenarioBenchStatus=statusValue;const status=scenarioBenchStatus;$('scenario-bench-status').textContent=status.state||'空闲';
+  $('scenario-bench-complete').disabled=status.state!=='running';$('scenario-bench-stop').disabled=status.state!=='running';$('scenario-bench-evidence').disabled=!status.runId;
+  $('scenario-bench-replay').disabled=!scenarioBenchScenario?.hasReplay||status.state==='running';$('scenario-bench-live').disabled=!scenarioBenchScenario||status.state==='running';
+  $('scenario-bench-network-cancelled').disabled=status.state!=='running';
+  const steps=$('scenario-bench-steps');steps.replaceChildren();
+  for(const step of scenarioBenchScenario?.steps||[]){
+    const row=document.createElement('div');row.className='scenario-bench-step';const info=document.createElement('div');const name=document.createElement('strong');name.textContent=step.id;const detail=document.createElement('small');detail.textContent=step.manual?'手动触发':`等待阶段：${step.when}`;info.append(name,detail);row.append(info);
+    if(step.manual){const button=document.createElement('button');const done=(status.completedSteps||[]).includes(step.id)||(status.failedSteps||[]).includes(step.id);button.textContent=done?'已触发':'触发';button.disabled=status.state!=='running'||done;button.onclick=async()=>{const reply=await call('bench-trigger-step',{stepId:step.id});if(reply.ok)renderScenarioBench(reply.status)};row.append(button)}steps.append(row);
+  }
+  const trace=$('scenario-bench-trace');trace.textContent=scenarioBenchEvents.slice(-80).map(event=>`${String(event.sequence??'').padStart(4,'0')}  +${event.atMs??0}ms  gen=${event.generation??0}  ${event.name}${event.result?` [${event.result}]`:''}`).join('\n');trace.scrollTop=trace.scrollHeight;
+}
+async function loadScenarioChoices(){const reply=await call('bench-list-scenarios');if(!reply.ok)return;const select=$('scenario-bench-select');select.replaceChildren(new Option('选择场景',''));for(const item of reply.scenarios||[])select.add(new Option(item.label,item.id))}
+async function loadScenario(op,arg){const reply=await call(op,arg);if(reply.ok){scenarioBenchScenario=reply.scenario;scenarioBenchEvents=[];renderScenarioBench({state:'idle'});await loadScenarioChoices();$('scenario-bench-select').value=reply.scenario.id}}
 async function configureBench(){
   const reply=await call('configure-test-bench',{profile:$('bench-profile').value,crashIapLink:$('bench-crash-iaplink').checked,crashTunnel130:$('bench-crash-tunnel').checked,strictMbux:$('bench-mbux-strict').checked});
   if(reply.ok){if(config.testBenchProfile!==reply.settings.testBenchProfile){benchVideoObservation=null;benchEvents=[];benchLastResult=''}config={...config,...reply.settings};renderBench()}
@@ -241,6 +258,8 @@ winplay.on(message=>{
   if(message.type==='requested-fps'){$('fps-fallback').hidden=message.attempt>=message.requested;text('fps-fallback','当前已从{requested}fps回退至{attempt}fps',{requested:message.requested,attempt:message.attempt})}
   if(message.type==='status'||message.type==='diagnostic'){if(message.type==='status'){lastReceiverStatus=message.status+' '+(message.detail||'');text('status',message.status);text('status-detail',message.detail||'')}logs.push(diagnosticLine(message));renderLogs()}
   if(message.type==='bench-event'){benchLastResult=message.message||'台架事件已记录';if(message.profile==='mbux-main-screen')benchEvents.push({...message.event,message:message.message});renderBench()}
+  if(message.type==='scenario-bench-event'){scenarioBenchEvents.push(message.event);if(scenarioBenchEvents.length>1000)scenarioBenchEvents.splice(0,scenarioBenchEvents.length-1000);renderScenarioBench();if(['step.completed','step.failed','run.timeout','run.stopped'].includes(message.event?.name))call('bench-status').then(reply=>{if(reply.ok){scenarioBenchScenario=reply.scenario;renderScenarioBench(reply.status)}})}
+  if(message.type==='scenario-bench-error'){toast(message.error||'实时台架接收端启动失败');call('bench-status').then(reply=>{if(reply.ok){scenarioBenchScenario=reply.scenario;renderScenarioBench(reply.status)}})}
   if(message.type==='connected'){$('lan-guide').hidden=true;lastReceiverStatus='正在接收CarPlay视频';text('status',lastReceiverStatus);text('status-detail','');text('side-status','已收到视频')}
   if(message.type==='stopped'){
     $('lan-guide').hidden=true;
@@ -254,6 +273,7 @@ winplay.on(message=>{
 });
 (async()=>{
   const r=await call('state');if(!r.ok)return;config=r.settings;config.language=config.language||'system';locale=r.locale||navigator.language;resolutionChoice=config.resolutionMode;updateState=r.updates||{};theme(r.dark);state(r.running);$('show-video').disabled=!(r.running&&r.stats?.decodedWidth);$('version').textContent=$('about-version').textContent=r.version;literal('architecture',r.architecture||'x64');
+  await loadScenarioChoices();const scenarioState=await call('bench-status');if(scenarioState.ok){scenarioBenchScenario=scenarioState.scenario;scenarioBenchStatus=scenarioState.status||{};renderScenarioBench()}
   connectionFields();renderWired(r.wired);benchVideoObservation=r.settings.testBenchProfile==='chery-149'&&r.stats?.decodedWidth?{width:r.stats.decodedWidth,height:r.stats.decodedHeight}:null;benchLastResult=[...(r.diagnostics||[])].reverse().find(item=>String(item.status||'').startsWith('兼容性台架：'))?.status||'';renderBench();
   const changeConnectionType=async mode=>{
     if(mode===config.connectionType)return;
@@ -287,6 +307,14 @@ winplay.on(message=>{
   $('bench-profile').onchange=configureBench;$('bench-crash-iaplink').onchange=configureBench;$('bench-crash-tunnel').onchange=configureBench;$('bench-mbux-strict').onchange=configureBench;
   $('bench-mbux-take').onclick=()=>winplay.input({command:'mbux-take-main-screen'});$('bench-mbux-request').onclick=()=>winplay.input({command:'mbux-request-ui',strict:$('bench-mbux-strict').checked});
   $('bench-reset-mfi').onclick=async()=>{const reply=await call('reset-test-bench');if(reply.ok){config={...config,...reply.settings};benchLastResult='';renderBench()}};
+  $('scenario-bench-load').onclick=()=>loadScenario('bench-load-builtin',{id:$('scenario-bench-select').value});
+  $('scenario-bench-file').onclick=()=>loadScenario('bench-load-file');
+  $('scenario-bench-replay').onclick=async()=>{scenarioBenchEvents=[];const reply=await call('bench-start-replay');if(reply.ok)renderScenarioBench(reply.status)};
+  $('scenario-bench-live').onclick=async()=>{scenarioBenchEvents=[];const reply=await call('bench-start-live');if(reply.ok)renderScenarioBench(reply.status)};
+  $('scenario-bench-network-cancelled').onclick=async()=>{const reply=await call('bench-mark-network-cancelled');if(reply.ok)renderScenarioBench(reply.status)};
+  $('scenario-bench-complete').onclick=async()=>{const reply=await call('bench-complete');if(reply.ok){renderScenarioBench(reply.status);toast(reply.evidence.passed?'L2 场景通过':'L2 场景未通过')}};
+  $('scenario-bench-stop').onclick=async()=>{const reply=await call('bench-stop');if(reply.ok)renderScenarioBench(reply.status)};
+  $('scenario-bench-evidence').onclick=()=>call('bench-open-evidence');
   $('autoReconnect').checked=config.autoReconnect===true;$('autoReconnect').onchange=()=>save('autoReconnect',$('autoReconnect').checked);
   $('refresh-status').onclick=async()=>{const value=await call('state');if(value.ok){text('auth-status',value.auth?'文件已就绪，等待iPhone验证':'缺少文件');logs.length=0;for(const item of value.diagnostics||[])logs.push(diagnosticLine(item));renderLogs();updateState=value.updates||updateState;renderUpdates()}};
   $('hotspot-settings').onclick=()=>call(config.wirelessMode==='lan'?'settings-location':'settings-hotspot');$('bluetooth-settings').onclick=()=>call('settings-bluetooth');$('refresh-bt').onclick=bluetooth;$('refresh-network').onclick=networks;$('refresh-displays').onclick=displays;$('refresh-audio').onclick=()=>audioDevices(true);

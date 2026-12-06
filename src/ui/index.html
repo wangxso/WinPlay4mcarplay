@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'self'">
-<title>WinPlay</title><link rel="stylesheet" href="style.css">
+<title>WinPlay</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="bench.css">
 </head>
 <body>
 <aside>
@@ -157,6 +157,17 @@
       <button id="bench-reset-mfi" data-i18n="重置VW3161试验进度" hidden>重置VW3161试验进度</button>
     </div>
     <p class="caption" data-i18n="选择方案后重新启动接收">选择方案后，点击底部“启动接收”或“应用并重新连接”使其生效。</p>
+  </div>
+  <h2 class="section-title">版本化 JSON 场景运行器</h2>
+  <div class="card scenario-bench-card">
+    <p class="caption">无头重放使用虚拟时钟且不打开网络端口；实时场景会启动 WinPlay 接收端并记录协议阶段。两者写入相同格式的证据目录。</p>
+    <label class="setting-row"><span>内置场景</span><select id="scenario-bench-select"><option value="">选择场景</option></select></label>
+    <div class="actions"><button id="scenario-bench-load">加载场景</button><button id="scenario-bench-file">打开 JSON</button><button id="scenario-bench-replay" class="primary">无头重放</button><button id="scenario-bench-live">启动实时场景</button></div>
+    <div class="scenario-bench-summary"><strong id="scenario-bench-id">尚未加载场景</strong><span id="scenario-bench-status">空闲</span></div>
+    <div id="scenario-bench-steps" class="scenario-bench-steps"></div>
+    <div class="actions"><button id="scenario-bench-complete" disabled>结束并判定</button><button id="scenario-bench-stop" disabled>停止</button><button id="scenario-bench-evidence" disabled>打开证据目录</button></div>
+    <div class="actions"><button id="scenario-bench-network-cancelled" disabled>标记 iPhone 入网已取消</button></div>
+    <pre id="scenario-bench-trace" class="scenario-bench-trace"></pre>
   </div>
   <h2 class="section-title" data-i18n="车机外设模拟">车机外设模拟</h2>
   <p class="caption" data-i18n="模拟语音按键与中控旋钮，操作会发送给当前CarPlay会话。">模拟语音按键与中控旋钮，操作会发送给当前CarPlay会话。</p>

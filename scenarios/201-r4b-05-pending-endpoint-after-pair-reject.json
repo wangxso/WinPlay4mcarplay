@@ -1,0 +1,21 @@
+{
+  "schema": "winplay-bench/v1",
+  "id": "201-r4b-05-pending-endpoint-after-pair-reject",
+  "seed": "mcarplay-201-r4b-05-v1",
+  "timeoutMs": 5000,
+  "networkProfiles": [{ "id": "phone-wifi", "family": "ipv4", "ssid": "bench-network", "security": "wpa2", "channel": 36, "credentialRef": "test-fixture-1" }],
+  "receiverIdentitySets": [{ "id": "winplay-default", "name": "WinPlay", "model": "WinPlay", "manufacturer": "Roylyl", "sourceVersion": "950.7.1" }],
+  "steps": [{ "id": "retry-pending-endpoint-once", "when": { "event": "pairing.rejected", "generation": "current" }, "actions": [{ "type": "repeat", "transport": "iap-rfcomm", "message": { "protocol": "iap2-csm", "id": 17153 }, "count": 1, "gapMs": 0, "direction": "in", "generation": "current" }] }],
+  "assertions": [
+    { "type": "eventCount", "event": "endpoint.pending", "min": 2, "generation": "current" },
+    { "type": "eventCount", "event": "iap.csm.received", "min": 2, "max": 2, "generation": "current" },
+    { "type": "eventOrder", "events": ["pairing.rejected", "endpoint.pending", "iap.csm.received"], "generation": "any" },
+    { "type": "stepCompleted", "stepId": "retry-pending-endpoint-once" }
+  ],
+  "replay": [
+    { "afterMs": 0, "event": { "name": "endpoint.pending", "generation": 1, "attributes": { "endpointId": "endpoint-a" } } },
+    { "afterMs": 100, "event": { "name": "pairing.rejected", "generation": 1, "attributes": { "endpointId": "endpoint-a", "reason": "pair-setup-rejected" } } },
+    { "afterMs": 300, "event": { "name": "endpoint.pending", "generation": 1, "attributes": { "endpointId": "endpoint-a", "state": "retained" } } },
+    { "afterMs": 500, "event": { "name": "iap.csm.received", "generation": 1, "transport": "iap-rfcomm", "direction": "in", "messageId": 17153, "bytes": 48, "attributes": { "csm": "0x4301", "retry": "supplemental" } } }
+  ]
+}

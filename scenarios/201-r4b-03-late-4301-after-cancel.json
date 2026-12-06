@@ -1,0 +1,18 @@
+{
+  "schema": "winplay-bench/v1",
+  "id": "201-r4b-03-late-4301-after-cancel",
+  "seed": "mcarplay-201-r4b-03-v1",
+  "timeoutMs": 5000,
+  "networkProfiles": [{ "id": "phone-wifi", "family": "dual", "ssid": "bench-network", "security": "wpa2", "channel": 36, "credentialRef": "test-fixture-1", "bindingId": "receiver-a" }],
+  "receiverIdentitySets": [{ "id": "winplay-default", "name": "WinPlay", "model": "WinPlay", "manufacturer": "Roylyl", "sourceVersion": "950.7.1", "bindingId": "receiver-a" }],
+  "steps": [{ "id": "replay-late-csm", "when": { "event": "network.cancelled", "generation": "current" }, "actions": [{ "type": "repeat", "transport": "iap-rfcomm", "message": { "protocol": "iap2-csm", "id": 17153 }, "count": 1, "gapMs": 0, "direction": "in", "generation": "current" }] }],
+  "assertions": [
+    { "type": "eventCount", "event": "iap.csm.received", "min": 2, "max": 2, "generation": "current" },
+    { "type": "eventOrder", "events": ["network.cancelled", "iap.csm.received"], "generation": "any" },
+    { "type": "stepCompleted", "stepId": "replay-late-csm" }
+  ],
+  "replay": [
+    { "afterMs": 100, "event": { "name": "network.cancelled", "generation": 1, "attributes": { "stage": "after-iap-auth" } } },
+    { "afterMs": 500, "event": { "name": "iap.csm.received", "generation": 1, "transport": "iap-rfcomm", "direction": "in", "messageId": 17153, "bytes": 48, "attributes": { "csm": "0x4301", "arrival": "late" } } }
+  ]
+}
