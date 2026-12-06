@@ -1,4 +1,4 @@
-export type TestBenchProfileId = 'off' | 'carletter-mrkkoo' | 'vw3161-mfi' | 'wide-2560x1200' | 'chery-149'
+export type TestBenchProfileId = 'off' | 'carletter-mrkkoo' | 'vw3161-mfi' | 'wide-2560x1200' | 'chery-149' | 'mbux-main-screen'
 export type TestBenchMfiMode = 'silence-32' | 'expect-20'
 
 export interface TestBenchPlan {
@@ -19,6 +19,8 @@ export interface TestBenchPlan {
   receiverCanvas?: { width: number; height: number; stretch: boolean }
   omitMainViewArea?: boolean
   omitSetupViewAreas?: boolean
+  keepAliveSendStatsAsBody?: boolean
+  strictMbux?: boolean
   disableAudioOutput?: boolean
   crashOnPostRecordIapLink?: boolean
   crashOnTunnelType130?: boolean
@@ -30,6 +32,7 @@ export interface TestBenchOptions {
   mfi32SilentSeen?: boolean
   crashOnPostRecordIapLink?: boolean
   crashOnTunnelType130?: boolean
+  strictMbux?: boolean
 }
 
 const winPlayIdentity = {
@@ -105,6 +108,18 @@ export function createTestBenchPlan(
         receiverCanvas: { width: 1920, height: 720, stretch: true },
         omitMainViewArea: true,
         omitSetupViewAreas: true
+      }
+    case 'mbux-main-screen':
+      return {
+        id: 'mbux-main-screen',
+        label: 'Mercedes MBUX main screen',
+        reference: 'MBUX main-screen handoff / requestUI regression',
+        // Keep WinPlay's iAP2 / Bluetooth accessory identity; only /info uses
+        // Mercedes identity so mcarplay can select its MERCEDES_MB_E preset.
+        identity: winPlayIdentity,
+        infoIdentity: { manufacturer: 'Mercedes-Benz', model: 'MB_E-P-4', sourceVersion: '480.7.4' },
+        keepAliveSendStatsAsBody: true,
+        strictMbux: options.strictMbux !== false
       }
     default:
       return { id: 'off', label: 'Default WinPlay', reference: '', identity: winPlayIdentity }

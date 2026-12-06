@@ -130,6 +130,7 @@
       <option value="vw3161-mfi" data-i18n="VW3161MFi方案">Volkswagen VW3161（#230）</option>
       <option value="wide-2560x1200" data-i18n="宽屏几何方案">宽屏几何 2560×1200（#127 / PR #129）</option>
       <option value="chery-149" data-i18n="奇瑞Tiggo方案">奇瑞Tiggo方案 (#149)</option>
+      <option value="mbux-main-screen">Mercedes MBUX 主屏让出 / 重进</option>
     </select></label>
     <p id="bench-description" class="caption"></p>
     <div id="bench-chery-geometry" class="bench-geometry" hidden>
@@ -138,6 +139,12 @@
       <div><span data-i18n="接收端显示区域">接收端显示区域</span><strong>1920&times;720</strong></div>
       <p id="bench-chery-observed" class="caption"></p>
       <p class="caption" data-i18n="使用 mcarplay 共存调试包记录：宽屏布局请求 1920×720、实际源 SPS 与发出的 VideoConfig 1280×720；WinPlay 显示实际解码尺寸。在 1920×720 测试画布点左、中、右核对触控。">使用 mcarplay 共存调试包记录：宽屏布局请求 1920×720、实际源 SPS 与发出的 VideoConfig 1280×720；WinPlay 显示实际解码尺寸。在 1920×720 测试画布点左、中、右核对触控。</p>
+    </div>
+    <div id="bench-mbux-controls" hidden>
+      <label class="setting-row"><span>严格 MBUX 校验（主屏流未 TEARDOWN 时拒发 requestUI）</span><input id="bench-mbux-strict" class="switch" type="checkbox" checked></label>
+      <p class="caption">保持手机端 MERCEDES_MB_E 预设。先点主页键，等待 changeModes 应答、modesChanged(screen=2) 和 TEARDOWN type=110；桌面驻留超过10秒后再点 CarPlay 图标。</p>
+      <div class="actions"><button id="bench-mbux-take">模拟主页键 / 收回主屏</button><button id="bench-mbux-request">模拟点 CarPlay 图标 / 重进</button></div>
+      <p id="bench-mbux-progress" class="caption result"></p>
     </div>
     <div id="bench-carletter-options" hidden>
       <label class="setting-row"><span data-i18n="在iAPLINK探测后模拟复位">在iAPLINK探测后模拟复位</span><input id="bench-crash-iaplink" class="switch" type="checkbox" checked></label>

@@ -50,6 +50,8 @@ export interface CpStackConfig {
   /** Receiver model and manufacturer; defaults to WinPlay/Roylyl. */
   deviceModel?: string
   manufacturer?: string
+  /** Advertise keepAlive statistics in the /info response body for OEM compatibility. */
+  keepAliveSendStatsAsBody?: boolean
   /** Accessory identity = the WiFi AP interface MAC (BSSID). */
   deviceId: string
   /** The Bluetooth adapter MAC. */

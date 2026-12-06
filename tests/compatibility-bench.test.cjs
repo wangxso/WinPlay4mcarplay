@@ -12,7 +12,7 @@ function infoConfig(plan){
  const display=plan.airplayVideo||plan.display||{width:1280,height:720};const identity=plan.infoIdentity||plan.identity;
  return {
   sourceVersion:identity.sourceVersion,deviceName:plan.identity.name,deviceModel:identity.model,
-  manufacturer:identity.manufacturer,deviceId:'02:00:00:00:00:01',btMac:'02:00:00:00:00:02',
+  manufacturer:identity.manufacturer,keepAliveSendStatsAsBody:plan.keepAliveSendStatsAsBody,deviceId:'02:00:00:00:00:01',btMac:'02:00:00:00:00:02',
   hevc:false,h264:true,main:{widthPixels:display.width,heightPixels:display.height,fps:display.fps||60,widthPhysicalMm:display.widthPhysicalMm,heightPhysicalMm:display.heightPhysicalMm},port:17000,
   entertainmentSampleRate:48000,disableAudioOutput:plan.disableAudioOutput,mfi:{},oemLabel:plan.identity.manufacturer,
   icons:[],rightHandDrive:false
@@ -67,6 +67,19 @@ test('Chery #149 keeps its three geometry spaces independent',()=>{
  assert.deepEqual(info.hidDevices.map(({uuid,displayUUID,name,hidDescriptor})=>({uuid,displayUUID,name,hidDescriptor})),baseline.hidDevices.map(({uuid,displayUUID,name,hidDescriptor})=>({uuid,displayUUID,name,hidDescriptor})));
  assert.deepEqual(setupEnabledFeatures({hevc:false,testBench:{omitSetupViewAreas:true}}),['iAPChannel']);
  assert.deepEqual(setupEnabledFeatures({hevc:false}),['iAPChannel','viewAreas']);
+});
+
+test('MBUX bench changes only /info identity and enables keepAlive stats body',()=>{
+ const plan=createTestBenchPlan('mbux-main-screen');
+ assert.deepEqual(plan.infoIdentity,{manufacturer:'Mercedes-Benz',model:'MB_E-P-4',sourceVersion:'480.7.4'});
+ assert.equal(plan.keepAliveSendStatsAsBody,true);assert.equal(plan.strictMbux,true);
+ assert.deepEqual(accessoryIdentity(plan),['WinPlay','WinPlay','Roylyl','1.3.0']);
+ const info=buildInfoPlist(infoConfig(plan));
+ assert.deepEqual([info.manufacturer,info.model,info.sourceVersion,info.keepAliveSendStatsAsBody],['Mercedes-Benz','MB_E-P-4','480.7.4',true]);
+ const baseline=buildInfoPlist(infoConfig(createTestBenchPlan('off')));
+ assert.equal(info.displays.length,1);assert.equal(info.displays[0].uuid,MAIN_UUID);assert.equal(info.hidDevices.length,4);
+ assert.deepEqual(info.hidDevices.map(({uuid,displayUUID,name,hidDescriptor})=>({uuid,displayUUID,name,hidDescriptor})),baseline.hidDevices.map(({uuid,displayUUID,name,hidDescriptor})=>({uuid,displayUUID,name,hidDescriptor})));
+ assert.equal(createTestBenchPlan('mbux-main-screen',{strictMbux:false}).strictMbux,false);
 });
 
 test('CarLetter reset injections only trigger after RECORD and can be selected independently',async()=>{

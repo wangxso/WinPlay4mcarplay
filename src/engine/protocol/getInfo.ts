@@ -182,7 +182,7 @@ export function buildInfoPlist(cfg: CpStackConfig): PlistValue {
     name: cfg.deviceName,
     rightHandDrive: cfg.rightHandDrive,
     keepAliveLowPower: false,
-    keepAliveSendStatsAsBody: false,
+    keepAliveSendStatsAsBody: cfg.keepAliveSendStatsAsBody === true,
     modes: modes(),
     ...(cfg.disableAudioOutput
       ? {}

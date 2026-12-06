@@ -13,8 +13,9 @@
     "build": "npm run build:engine && npm run build:native && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/generate-assets.ps1",
     "start": "electron .",
     "bench:chery": "npm run build:engine && electron . --winplay-bench=chery-149 --winplay-bench-start",
+    "bench:mbux": "npm run build:engine && electron . --winplay-bench=mbux-main-screen --winplay-bench-start",
     "bench:chery:check": "node scripts/verify-chery-session.cjs",
-    "test:bench": "node --test tests/compatibility-bench.test.cjs tests/video-layout.test.cjs tests/test-bench-launch.test.cjs tests/chery-session-report.test.cjs",
+    "test:bench": "node --test tests/compatibility-bench.test.cjs tests/mbux-handoff.test.cjs tests/video-layout.test.cjs tests/test-bench-launch.test.cjs tests/chery-session-report.test.cjs",
     "test": "node --test tests/*.test.cjs",
     "dist": "npm run build && electron-builder --win nsis --x64",
     "postdist": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/export-installer.ps1"

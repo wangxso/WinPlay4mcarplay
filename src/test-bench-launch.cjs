@@ -5,7 +5,8 @@ const TEST_BENCH_PROFILES = Object.freeze([
   'carletter-mrkkoo',
   'vw3161-mfi',
   'wide-2560x1200',
-  'chery-149'
+  'chery-149',
+  'mbux-main-screen'
 ]);
 
 function parseTestBenchLaunch(argv) {
@@ -24,6 +25,7 @@ function applyTestBenchProfile(settings, profile) {
   if (profile !== settings.testBenchProfile) {
     next.testBenchMfi32SilentSeen = false;
     next.testBenchMfi20Accepted = false;
+    if (profile === 'mbux-main-screen') next.testBenchStrictMbux = true;
   }
   return next;
 }

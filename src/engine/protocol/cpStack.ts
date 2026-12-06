@@ -166,6 +166,10 @@ interface CpSession {
   pendingEvents: Buffer[]
   recordResponseSent: boolean
   eventCseq: number
+  pendingChangeModesCseq: number | null
+  screenOwnedByAccessory: boolean
+  screenTornDown: boolean
+  screenSuspendedByHost: boolean
   codecEmitted: boolean
   mainStreamReady: boolean
   lastCtrlReadNs: bigint
@@ -203,6 +207,7 @@ export class CpStack extends EventEmitter {
   /** True while this phone is the one whose audio reaches the sink. */
   private _audioActive = false
   private _mainVideoPaused = false
+  private readonly _mainScreensTornDown = new WeakSet<ScreenStream>()
   /** The Windows audio receivers, so its start report finds the right stream. */
   private readonly _audioById = new Map<
     number,
@@ -256,6 +261,10 @@ export class CpStack extends EventEmitter {
       eventSock: null,
       eventCipher: null,
       eventCseq: 0,
+      pendingChangeModesCseq: null,
+      screenOwnedByAccessory: false,
+      screenTornDown: false,
+      screenSuspendedByHost: false,
       pendingEvents: [],
       recordResponseSent: false,
       codecEmitted: false,
@@ -468,8 +477,14 @@ export class CpStack extends EventEmitter {
     console.log(`[cpStack] TEARDOWN streams ${types.join(',')}`)
     for (const type of types) {
       if (type === STREAM_TYPE_MAIN_SCREEN) {
+        session.mainStreamReady = false
+        session.screenTornDown = true
+        session.screenSuspendedByHost = session.screenOwnedByAccessory
+        if (session.screen) this._mainScreensTornDown.add(session.screen)
         session.screen?.stop()
         session.screen = null
+        this.emit('test-bench-event', { code: 'mbux-main-screen-torn-down', type })
+        if (session.screenSuspendedByHost) this.emit('host-screen-suspended')
         continue
       }
       const idx = session.audioMeta.findIndex((m) => m.type === type)
@@ -577,8 +592,18 @@ export class CpStack extends EventEmitter {
   /** Control-channel commands from the phone (POST /command). */
   /** Track the Siri speech mode from modesChanged appStates (appStateID 1). speechMode
    *  is Recognizing(2)/Speaking(1) while Siri is active and None(-1) once it is done  */
-  private _handleModesChanged(body: Record<string, PlistValue>): void {
+  private _handleModesChanged(body: Record<string, PlistValue>, session: CpSession): void {
     const params = (body.params ?? {}) as Record<string, PlistValue>
+    const resources = params.resources
+    if (Array.isArray(resources)) {
+      for (const value of resources) {
+        const resource = value as Record<string, PlistValue>
+        if (Number(resource.resourceID) !== 1 || resource.entity === undefined) continue
+        const screen = Number(resource.entity)
+        if (screen === 1) session.screenOwnedByAccessory = false
+        this.emit('test-bench-event', { code: `mbux-mode-screen-${screen}`, screen })
+      }
+    }
     const appStates = params.appStates
     if (!Array.isArray(appStates)) return
     let inCall = this._callActive
@@ -623,7 +648,7 @@ export class CpStack extends EventEmitter {
       console.log(`[cpStack] disableBluetooth (deviceID=${deviceID}) — disconnecting BT`)
       this.emit('disable-bluetooth', deviceID)
     } else if (type === 'modesChanged') {
-      this._handleModesChanged(body)
+      this._handleModesChanged(body, session)
       if (DEBUG) {
         // Logs who owns each resource (resourceID 2 = main audio; entity 1 = phone, 2 = accessory).
         const j = JSON.stringify(body.params ?? body, (_k, v) =>
@@ -727,7 +752,15 @@ export class CpStack extends EventEmitter {
         const type = Number(sd.type)
         this.emit('protocol-state','流协商','type='+type)
         if (type === STREAM_TYPE_MAIN_SCREEN) {
+          const resumedAfterHostTake = session.screenTornDown
           respStreams.push({ type, dataPort: await this._setupScreen(sd, session) })
+          if (resumedAfterHostTake) {
+            this.emit('test-bench-event', {
+              code: 'mbux-main-screen-setup',
+              type,
+              recordAlreadyEstablished: session.recordResponseSent
+            })
+          }
         } else if (type === STREAM_TYPE_ALT_SCREEN) {
           respStreams.push({ type, dataPort: await this._setupScreen(sd, session, true) })
         } else if (
@@ -929,8 +962,33 @@ export class CpStack extends EventEmitter {
    *  sends its own requests, each of which gets a response. */
   private _onEventMessage(session: CpSession, msg: RtspRequest): void {
     if (msg.method.startsWith('RTSP/') || msg.method.startsWith('HTTP/')) {
-      if (msg.path !== '200')
-        console.warn(`[cpStack] event response ${msg.path} ${msg.protocol ?? ''}`)
+      const cseq = Number(msg.headers.cseq)
+      if (session.pendingChangeModesCseq !== null && cseq === session.pendingChangeModesCseq) {
+        let ok = false
+        let detail = ''
+        try {
+          const status = Number(msg.path)
+          if (status !== 200) throw new Error(`RTSP 状态 ${status}`)
+          if (!msg.body.length) throw new Error('changeModes 应答缺少 bplist 体')
+          const body = decodeBplist(msg.body) as Record<string, PlistValue>
+          const params = (body.params ?? {}) as Record<string, PlistValue>
+          const resources = Array.isArray(params.resources) ? params.resources : []
+          const screen = resources.map(value => value as Record<string, PlistValue>).find(value => Number(value.resourceID) === 1)
+          if (Number(body.status) !== 0) throw new Error(`应答 status=${String(body.status ?? '缺失')}`)
+          if (!screen || Number(screen.entity) !== 2 || Number(screen.permanentEntity) !== 2)
+            throw new Error('主屏归属应为 entity=2 且 permanentEntity=2')
+          ok = true
+          detail = '主屏归属已确认 entity=2 / permanentEntity=2'
+        } catch (error) {
+          detail = error instanceof Error ? error.message : String(error)
+        }
+        session.pendingChangeModesCseq = null
+        session.screenOwnedByAccessory = ok
+        if (!ok) session.screenSuspendedByHost = false
+        this.emit('test-bench-event', { code: 'mbux-change-modes-result', ok, cseq, detail })
+      } else if (msg.path !== '200') {
+        console.warn(`[cpStack] event response ${msg.path} ${msg.protocol ?? ''} cseq=${msg.headers.cseq ?? 'missing'}`)
+      }
       return
     }
     let decoded = ''
@@ -955,9 +1013,10 @@ export class CpStack extends EventEmitter {
     this._openIapMessageRelay(session)
   }
 
-  private _sendEventCommand(s: CpSession, body: Buffer): void {
-    if(!s.recordResponseSent||!s.eventSock||!s.eventCipher){if(s.pendingEvents.length>=64)throw new Error('事件通道发送队列超限');s.pendingEvents.push(body);return}
+  private _sendEventCommand(s: CpSession, body: Buffer, beforeWrite?: (cseq: number) => void): number | null {
+    if(!s.recordResponseSent||!s.eventSock||!s.eventCipher){if(s.pendingEvents.length>=64)throw new Error('事件通道发送队列超限');s.pendingEvents.push(body);return null}
     s.eventCseq++
+    beforeWrite?.(s.eventCseq)
     const head =
       `POST /command RTSP/1.0\r\n` +
       `Content-Type: ${PLIST_CONTENT_TYPE}\r\n` +
@@ -965,6 +1024,58 @@ export class CpStack extends EventEmitter {
       `CSeq: ${s.eventCseq}\r\n\r\n`
     const msg = Buffer.concat([Buffer.from(head, 'utf8'), body])
     s.eventSock.write(s.eventCipher.encrypt(msg))
+    return s.eventCseq
+  }
+
+  private _activeEventSession(): CpSession | null {
+    const session = this._liveSession ?? this._active
+    return session && !session.closed && !session.ended && !session.endRequested ? session : null
+  }
+
+  /** Simulate the head-unit home button taking ownership of the CarPlay screen. */
+  takeMainScreen(): boolean {
+    const session = this._activeEventSession()
+    if (!session || !session.recordResponseSent || !session.eventSock || !session.eventCipher) {
+      this.emit('test-bench-event', { code: 'mbux-change-modes-result', ok: false, detail: '事件通道尚未就绪' })
+      return false
+    }
+    if (session.pendingChangeModesCseq !== null || session.screenOwnedByAccessory) {
+      this.emit('test-bench-event', { code: 'mbux-change-modes-result', ok: false, detail: '主屏已经请求或转交给接收端' })
+      return false
+    }
+    session.screenOwnedByAccessory = true
+    session.screenTornDown = false
+    session.screenSuspendedByHost = false
+    const body = encodeBplist({
+      type: 'changeModes',
+      params: {
+        resources: [{ resourceID: 1, transferType: 1, transferPriority: 500, takeConstraint: 500, borrowConstraint: 500 }]
+      }
+    })
+    this._sendEventCommand(session, body, cseq => { session.pendingChangeModesCseq = cseq })
+    this.emit('test-bench-event', { code: 'mbux-change-modes-sent', cseq: session.pendingChangeModesCseq })
+    return true
+  }
+
+  /** Simulate tapping the CarPlay icon on the head-unit home screen. */
+  requestCarPlayUi(strictMbux: boolean): boolean {
+    const session = this._activeEventSession()
+    if (!session || !session.recordResponseSent || !session.eventSock || !session.eventCipher) {
+      this.emit('test-bench-event', { code: 'mbux-request-ui-result', ok: false, detail: '事件通道尚未就绪' })
+      return false
+    }
+    if (strictMbux && (session.screen !== null || !session.screenTornDown)) {
+      this.emit('test-bench-event', {
+        code: 'mbux-request-ui-result',
+        ok: false,
+        detail: session.screen !== null ? '严格模式拒绝：type=110 屏幕流仍存在' : '严格模式拒绝：尚未收到 type=110 TEARDOWN'
+      })
+      return false
+    }
+    this._sendEventCommand(session, encodeBplist({ type: 'requestUI' }))
+    session.screenSuspendedByHost = false
+    this.emit('test-bench-event', { code: 'mbux-request-ui-result', ok: true })
+    return true
   }
 
   private async _setupAudio(
@@ -1157,6 +1268,7 @@ export class CpStack extends EventEmitter {
       32
     )
     const codec = this.cfg.hevc ? 'h265' : 'h264'
+    const resumedAfterHostTake = !isCluster && session.screenTornDown
     const screen = new ScreenStream(key)
     const codecEvent = isCluster ? 'cluster-video-codec' : 'video-codec'
     const configEvent = isCluster ? 'cluster-video-config' : 'video-config'
@@ -1189,13 +1301,17 @@ export class CpStack extends EventEmitter {
       this.emit(frameEvent, raw)
     })
     screen.on('connected',()=>this.emit('protocol-state','视频TCP通道已连接',''))
+    if (resumedAfterHostTake) screen.on('connected', () => this.emit('test-bench-event', { code: 'mbux-video-tcp-connected' }))
     screen.on('receive-error',s=>this.emit('protocol-state',s,''))
-    screen.on('ended',()=>this.emit(isCluster?'cluster-video-ended':'video-ended'))
+    screen.on('ended',()=>{
+      if (!isCluster && this._mainScreensTornDown.has(screen)) this.emit('test-bench-event', { code: 'mbux-video-tcp-closed' })
+      this.emit(isCluster?'cluster-video-ended':'video-ended')
+    })
     const port = await screen.listen()
     this._ensureSessionOpen(session, () => screen.stop())
     this.emit('protocol-state','视频接收端口已就绪','TCP '+port)
     if (isCluster) session.clusterScreen = screen
-    else {session.screen = screen;screen.setPaused(this._mainVideoPaused)}
+    else {session.screen = screen;session.mainStreamReady=false;session.screenTornDown=false;session.screenSuspendedByHost=false;screen.setPaused(this._mainVideoPaused)}
     console.log(
       `[cpStack] SETUP screen (type ${isCluster ? 111 : 110}, dataPort=${port}, codec=${codec}, id=${streamId})`
     )
