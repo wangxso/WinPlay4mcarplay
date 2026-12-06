@@ -27,4 +27,10 @@ function presentationSize(settings,display,physical){
  const height=Math.max(1,Math.floor(width/ratio));
  return {width:Math.round(width*display.scaleFactor),height:Math.round(height*display.scaleFactor),fullScreen:false,strictPixels:false};
 }
-module.exports={physicalDisplay,videoSize,dipVideoBounds,presentationSize};
+function videoPresentationSize(settings,display,physical,canvas){
+ const render=canvas?.stretch?{renderWidth:canvas.width,renderHeight:canvas.height,stretchVideo:true}:undefined;
+ const presentation=render?{...settings,fullScreen:false,strictPixels:false}:settings;
+ const monitor=render?{...physical,verified:false}:physical;
+ return {...presentationSize(presentation,display,monitor),...render};
+}
+module.exports={physicalDisplay,videoSize,dipVideoBounds,presentationSize,videoPresentationSize};

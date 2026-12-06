@@ -26,7 +26,7 @@ async function receiver({interruptAt,fps=60}={}){
   'node:net':{createServer:callback=>{server=new EventEmitter();server.accept=callback;server.listen=(_options,ready)=>{if(interruptAt==='listen')receive({command:'stop'});ready()};server.close=()=>{};return server}},
   'node:child_process':{spawn:(_file,args)=>{const p=new EventEmitter();p.stdout=new EventEmitter();p.stderr=new EventEmitter();p.stdin={write:(_data,done)=>done?.()};p.kill=()=>{};
    if(args[0]==='list')queueMicrotask(()=>{if(interruptAt==='native')receive({command:'stop'});p.stdout.emit('data',JSON.stringify({adapter:mac,devices:[{address:phone}]}));p.emit('close',0)});else bridges.push(p);return p}},
-  './discovery':{Discovery:class{announce(){announcements++}summary(){return {}}destroy(){}}},'./protocol/cpStack':{CpStack},
+  './discovery':{Discovery:class{announce(){announcements++}summary(){return {}}destroy(){}}},'./protocol/cpStack':{CpStack},'./testBench':require('../build/engine/testBench'),
   './protocol/identity':{loadOrCreateIdentity:()=>({pubRaw:Buffer.alloc(32),pkHex:'public-fixture',pairingId:'public-fixture'}),accessoryDeviceId:()=>mac},
   './auth':{LocalSigner:class{}},'./storage':{dataDir:'public-fixture'},
   './frameRateFallback':fallbackModule.exports,

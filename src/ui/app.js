@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 let config,running=false,toastTimer,artUrl='',playing={},locale='zh-CN',updateState={},displayItems=[],displayLoading=true,displayRequest=0,displaySaveRequest=0,resolutionChoice,networkRequest=0,networkReadRequest=0,networkReadBusy=false,mediaFormat,displayError='',displayDraft,lastReceiverStatus='';
 const logs=[],pendingSaves=new Set(),networkEdits=new Map();
-let networkInfo=null,networkBusy=false;
+let networkInfo=null,networkBusy=false,benchLastResult='',benchVideoObservation=null;
 const t=source=>WinPlayI18n.translate(source,config?.language||'system',locale);
 function formatText(source,values={}){return t(source).replace(/\{(\w+)\}/g,(_,key)=>String(values[key]??''))}
 function resultDetail(source){return source.split('；').map(t).join(WinPlayI18n.resolveLanguage(config?.language||'system',locale)==='en'?'; ':'；')}
@@ -13,7 +13,7 @@ function applyLanguage(){
   document.querySelectorAll('[data-i18n]').forEach(node=>{node.textContent=formatText(node.dataset.i18n,node._translationValues)+(node._resultDetail?'\n'+resultDetail(node._resultDetail):'')});
   for(const [name,attribute] of [['title','title'],['aria','aria-label'],['placeholder','placeholder'],['alt','alt']])document.querySelectorAll('[data-i18n-'+name+']').forEach(node=>node.setAttribute(attribute,t(node.dataset['i18n'+name[0].toUpperCase()+name.slice(1)])));
   document.querySelectorAll('option[data-device-label]').forEach(option=>{option.textContent=option.dataset.deviceLabel+(option.dataset.annotation?' · '+t(option.dataset.annotation):'')});
-  updateDisplaySummary();renderUpdates();renderLogs();renderMediaFormat();renderNetwork();
+  updateDisplaySummary();renderUpdates();renderLogs();renderMediaFormat();renderNetwork();renderBench();
 }
 function toast(source){text('toast',source);$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,4500)}
 async function call(op,arg){const result=await winplay.call(op,arg);if(!result.ok&&result.code!=='display-save-superseded')toast(result.error);return result}
@@ -180,6 +180,31 @@ function renderUpdates(){
 }
 function renderMediaFormat(){if(!mediaFormat)return;const o=mediaFormat;literal('actual-media-format',(o.codec==='pcm'?'PCM/16-bit':o.codec==='aac-lc'?'AAC-LC':o.codec.toUpperCase())+' · '+o.clockRate/1000+'kHz · '+formatText('{channels}声道',{channels:o.channels}))}
 function result(id,source,detail=''){text(id,source);const node=$(id);node._resultDetail=detail;if(detail)node.textContent+='\n'+resultDetail(detail);node.hidden=!source&&!detail}
+function renderBench(){
+  if(!config||!$('bench-profile'))return;
+  const profile=config.testBenchProfile||'off';$('bench-profile').value=profile;
+  $('bench-carletter-options').hidden=profile!=='carletter-mrkkoo';$('bench-reset-mfi').hidden=profile!=='vw3161-mfi';$('bench-chery-geometry').hidden=profile!=='chery-149';
+  $('bench-crash-iaplink').checked=config.testBenchCrashIapLink!==false;$('bench-crash-tunnel').checked=config.testBenchCrashTunnel130!==false;
+  const descriptions={
+    off:'普通接收端保留WinPlay默认身份、显示和协议行为，不启用故障注入。',
+    'carletter-mrkkoo':'模拟#223的CarLetter身份、475.8.2版本、1200×1672竖屏和无车机音频输出。启用的探测项会在RECORD后650毫秒模拟接收端复位。',
+    'vw3161-mfi':'模拟#230的Volkswagen / VW3161身份。首轮在收到32字节挑战时停止确认；后续启动只接受20字节挑战，用于检查跨连接轮换。',
+    'wide-2560x1200':'向发送端报告2560×1200主屏几何，用于回归#127及PR #129的超1920长边尺寸协商。WinPlay本地窗口仍按电脑显示器适配。',
+    'chery-149':'\u6a21\u62df mcarplay #149\uff1a/info \u58f0\u660e CHERY / Tiggo / 320.17.7 \u4e0e 1280\u00d7720@30\uff1bSETUP \u7701\u7565 viewAreas\uff0ciAP2 \u8eab\u4efd\u4fdd\u6301 WinPlay\u3002',
+  };
+  text('bench-description',descriptions[profile]||descriptions.off);
+  let progress='普通WinPlay接收端正在使用。';
+  if(profile==='carletter-mrkkoo')progress='发送端连接后，观察是否发出iAPLINK或type-130探测；触发后WinPlay会主动断开以模拟车机复位。';
+  if(profile==='vw3161-mfi')progress=config.testBenchMfi20Accepted?'已接受20字节挑战；连接出画后可确认本轮完成。':config.testBenchMfi32SilentSeen?'已复现32字节静默。重新启动WinPlay并再次连接，台架将只接受20字节挑战。':'等待首轮32字节挑战；观察静默后重新启动WinPlay，检查下一轮是否改用20字节。';
+  if(profile==='wide-2560x1200')progress='接收端当前会在/info声明2560×1200。检查发送端请求尺寸、CarWith返回尺寸与WinPlay实际解码尺寸。';
+  if(profile==='chery-149')progress="使用 mcarplay 共存调试包记录：宽屏布局请求 1920×720、实际源 SPS 与发出的 VideoConfig 1280×720；WinPlay 显示实际解码尺寸。在 1920×720 测试画布点左、中、右核对触控。";
+  text('bench-progress',progress);$('bench-last-event').hidden=!benchLastResult;if(benchLastResult)literal('bench-last-event',benchLastResult);
+  text('bench-chery-observed',benchVideoObservation?'\u5b9e\u9645\u6536\u5230\u7684 AirPlay \u89c6\u9891\uff1a{width}\u00d7{height}':'\u7b49\u5f85\u89e3\u7801\u89c6\u9891\uff1b\u6536\u5230\u540e\u663e\u793a\u5b9e\u9645 AirPlay \u5c3a\u5bf8\u3002',benchVideoObservation||{});
+}
+async function configureBench(){
+  const reply=await call('configure-test-bench',{profile:$('bench-profile').value,crashIapLink:$('bench-crash-iaplink').checked,crashTunnel130:$('bench-crash-tunnel').checked});
+  if(reply.ok){if(config.testBenchProfile!==reply.settings.testBenchProfile)benchVideoObservation=null;config={...config,...reply.settings};renderBench()}
+}
 winplay.on(message=>{
   if(message.type==='wired')renderWired(message.wired);
   if(message.type==='display-capabilities'&&config){++displayRequest;applyDisplayCapabilities(message)}
@@ -188,11 +213,14 @@ winplay.on(message=>{
   if(message.type==='close-behavior'){if(config)config.closeBehavior=message.value;$('closeBehavior').value=message.value}
   if(message.type==='appearance')theme(message.dark);
   if(message.type==='reconnect-wait'){state(true);text('side-status','等待自动重连')}
-  if(message.type==='starting')$('lan-guide').hidden=true;
+  if(message.type==='starting'){$('lan-guide').hidden=true;if(config?.testBenchProfile==='chery-149'){benchVideoObservation=null;renderBench()}}
+  if(message.type==='bench-profile-reset'){benchVideoObservation=null;renderBench()}
+  if(message.type==='bench-video-size'){benchVideoObservation={width:message.width,height:message.height};renderBench()}
   if(message.type==='lan-guide'){text('lan-guide','电脑正在使用以太网。请在iPhone上打开“设置→Wi-Fi”，手动加入“{ssid}”，输入该Wi-Fi的密码。若已连接，请保持连接并等待CarPlay画面，无需反复点击启动接收。',{ssid:message.ssid});$('lan-guide').hidden=false}
   if(message.type==='starting'||message.type==='started'){lastReceiverStatus='';state(true);if(config)window.winplayAudio?.prepare(config).catch(()=>{})}
   if(message.type==='requested-fps'){$('fps-fallback').hidden=message.attempt>=message.requested;text('fps-fallback','当前已从{requested}fps回退至{attempt}fps',{requested:message.requested,attempt:message.attempt})}
   if(message.type==='status'||message.type==='diagnostic'){if(message.type==='status'){lastReceiverStatus=message.status+' '+(message.detail||'');text('status',message.status);text('status-detail',message.detail||'')}logs.push(diagnosticLine(message));renderLogs()}
+  if(message.type==='bench-event'){benchLastResult=message.message||'台架事件已记录';renderBench()}
   if(message.type==='connected'){$('lan-guide').hidden=true;lastReceiverStatus='正在接收CarPlay视频';text('status',lastReceiverStatus);text('status-detail','');text('side-status','已收到视频')}
   if(message.type==='stopped'){
     $('lan-guide').hidden=true;
@@ -206,7 +234,7 @@ winplay.on(message=>{
 });
 (async()=>{
   const r=await call('state');if(!r.ok)return;config=r.settings;config.language=config.language||'system';locale=r.locale||navigator.language;resolutionChoice=config.resolutionMode;updateState=r.updates||{};theme(r.dark);state(r.running);$('show-video').disabled=!(r.running&&r.stats?.decodedWidth);$('version').textContent=$('about-version').textContent=r.version;literal('architecture',r.architecture||'x64');
-  connectionFields();renderWired(r.wired);
+  connectionFields();renderWired(r.wired);benchVideoObservation=r.settings.testBenchProfile==='chery-149'&&r.stats?.decodedWidth?{width:r.stats.decodedWidth,height:r.stats.decodedHeight}:null;benchLastResult=[...(r.diagnostics||[])].reverse().find(item=>String(item.status||'').startsWith('兼容性台架：'))?.status||'';renderBench();
   const changeConnectionType=async mode=>{
     if(mode===config.connectionType)return;
     const saved=await save('connectionType',mode);
@@ -236,6 +264,8 @@ winplay.on(message=>{
   $('width').onchange=$('height').onchange=()=>saveDisplay({width:Number($('width').value),height:Number($('height').value)});$('fullScreen').onchange=()=>saveDisplay({fullScreen:$('fullScreen').checked});$('displayId').onchange=()=>{const item=displayItems.find(d=>d.id===Number($('displayId').value));if(item){$('strictPixels').disabled=true;$('strictPixels').checked=false;for(const option of $('resolutionPreset').options)if(option.value==='native')option.disabled=true;saveDisplay({displayId:item.id})}};
   $('start').onclick=async()=>{const active=running;$('start').disabled=true;try{const saved=await Promise.all([...pendingSaves]);if(displayError){showPage('display');result('display-error',displayError);return}if(saved.some(value=>!value.ok&&value.code!=='display-save-superseded'))return;await window.winplayAudio.prepare(config);await call(active?'restart':'start')}finally{$('start').disabled=false}};$('stop').onclick=()=>call('stop');$('show-video').onclick=()=>call('show-video');
   $('audioEnabled').checked=config.audioEnabled!==false;$('audioEnabled').onchange=()=>save('audioEnabled',$('audioEnabled').checked);$('open-auth').onclick=()=>call('open-auth');$('open-log').onclick=()=>call('open-log');bindPeripherals();
+  $('bench-profile').onchange=configureBench;$('bench-crash-iaplink').onchange=configureBench;$('bench-crash-tunnel').onchange=configureBench;
+  $('bench-reset-mfi').onclick=async()=>{const reply=await call('reset-test-bench');if(reply.ok){config={...config,...reply.settings};benchLastResult='';renderBench()}};
   $('autoReconnect').checked=config.autoReconnect===true;$('autoReconnect').onchange=()=>save('autoReconnect',$('autoReconnect').checked);
   $('refresh-status').onclick=async()=>{const value=await call('state');if(value.ok){text('auth-status',value.auth?'文件已就绪，等待iPhone验证':'缺少文件');logs.length=0;for(const item of value.diagnostics||[])logs.push(diagnosticLine(item));renderLogs();updateState=value.updates||updateState;renderUpdates()}};
   $('hotspot-settings').onclick=()=>call(config.wirelessMode==='lan'?'settings-location':'settings-hotspot');$('bluetooth-settings').onclick=()=>call('settings-bluetooth');$('refresh-bt').onclick=bluetooth;$('refresh-network').onclick=networks;$('refresh-displays').onclick=displays;$('refresh-audio').onclick=()=>audioDevices(true);

@@ -47,6 +47,9 @@ export interface CpStackConfig {
   audioVolume?: (audioType:number)=>number
   /** Name shown as the car on the phone. */
   deviceName: string
+  /** Receiver model and manufacturer; defaults to WinPlay/Roylyl. */
+  deviceModel?: string
+  manufacturer?: string
   /** Accessory identity = the WiFi AP interface MAC (BSSID). */
   deviceId: string
   /** The Bluetooth adapter MAC. */
@@ -79,6 +82,12 @@ export interface CpStackConfig {
   icons: CpIcon[]
   /** True for a right-hand-drive car, so the phone mirrors the CarPlay dock. */
   rightHandDrive: boolean
+  /** Explicit L2 receiver fault injection. Absent in normal receiver mode. */
+  testBench?: {
+    crashOnPostRecordIapLink?: boolean
+    crashOnTunnelType130?: boolean
+    omitSetupViewAreas?: boolean
+  }
   /** Current host day/night appearance, advertised in /info as well as live updates. */
 }
 

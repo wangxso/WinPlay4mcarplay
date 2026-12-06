@@ -83,6 +83,13 @@ const PCM_FORMAT: Record<number, { rate: number; channels: number }> = {
 const STREAM_TYPE_DATA = 130
 const IAP_DATASTREAM_UUID = 'E9459FD0-BCAD-4C45-820F-1E72447EF2F2'
 
+export function setupEnabledFeatures(cfg: Pick<CpStackConfig, 'hevc' | 'cluster' | 'testBench'>): string[] {
+  const features = cfg.hevc ? ['hevc', 'iAPChannel'] : ['iAPChannel']
+  if (!cfg.testBench?.omitSetupViewAreas) features.push('viewAreas')
+  if (cfg.cluster) features.push('altScreen')
+  return features
+}
+
 /** Map a CarPlay audioType category onto the Windows playback volume category. */
 function audioProfile(audioType: string): CpAudioProfile {
   switch (audioType) {
@@ -633,6 +640,9 @@ export class CpStack extends EventEmitter {
       const p = (body.params ?? {}) as Record<string, PlistValue>
       const d = p.data
       if (Buffer.isBuffer(d)) {
+        if (session.recordResponseSent && this.cfg.testBench?.crashOnPostRecordIapLink) {
+          this.emit('test-bench-fault', { kind: 'iaplink-mib3' })
+        }
         session.iapRelay?.write(d)
       }
     } else if (type === 'duckAudio') {
@@ -728,6 +738,9 @@ export class CpStack extends EventEmitter {
           console.log(`[cpStack] SETUP audio stream type ${type}`)
           respStreams.push(await this._setupAudio(sd, session, type))
         } else if (type === STREAM_TYPE_DATA) {
+          if (session.recordResponseSent && this.cfg.testBench?.crashOnTunnelType130) {
+            this.emit('test-bench-fault', { kind: 'tunnel-type-130' })
+          }
           const resp = await this._setupDataStream(sd, session)
           if (resp) respStreams.push(resp)
         } else {
@@ -781,10 +794,7 @@ export class CpStack extends EventEmitter {
     )
     const resp: { [k: string]: PlistValue } = { timingPort, eventPort }
     if (keepAlivePort) resp.keepAlivePort = keepAlivePort
-    const feats: PlistValue[] = this.cfg.hevc ? ['hevc', 'iAPChannel'] : ['iAPChannel']
-    feats.push('viewAreas')
-    if (this.cfg.cluster) feats.push('altScreen')
-    resp.enabledFeatures = feats
+    resp.enabledFeatures = setupEnabledFeatures(this.cfg)
     session.setupComplete = true
     return { headers: { 'Content-Type': PLIST_CONTENT_TYPE }, body: encodeBplist(resp) }
   }
@@ -939,6 +949,7 @@ export class CpStack extends EventEmitter {
   private _recordResponseWritten(session:CpSession):void {
     if(this._liveSession!==session||session.closed||this._closing)return
     session.recordResponseSent=true
+    this.emit('record-written')
     if(!session.heartbeat){session.lastPeerReadNs=process.hrtime.bigint();session.heartbeat=setInterval(()=>this._checkHeartbeat(session),1000);session.heartbeat.unref?.()}
     for(const body of session.pendingEvents.splice(0))this._sendEventCommand(session,body)
     this._openIapMessageRelay(session)

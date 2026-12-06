@@ -17,6 +17,7 @@ import { closeMedia,micPacket,reportAudioTransport } from './media'
 import { accessPointIdentifier, receiverNetwork } from './networkMode'
 import { HandoffRecovery } from './handoffRecovery'
 import { VideoFrameGate } from './videoFrameGate'
+import { createTestBenchPlan } from './testBench'
 const send=(msg:any)=>{if(process.connected)process.send?.(msg)}
 // Upstream raw diagnostics contain phone identifiers and network addresses.
 // The release exposes only our explicit status messages and numeric metrics.
@@ -27,6 +28,7 @@ let videoGate:VideoFrameGate|undefined,videoOwner:CpStack|undefined
 let videoRecovery:NodeJS.Timeout|undefined,networkDeadline:NodeJS.Timeout|undefined,handoffRecovery:HandoffRecovery|undefined
 let playing:NowPlaying|undefined
 let bluetoothReleased=false
+let benchRebootTimer:NodeJS.Timeout|undefined
 const handshakeStatuses=new Set(['连接iPhone蓝牙RFCOMM服务','iPhone已接受配件识别','MFi认证已通过，等待CarPlay请求','已发送CarPlay参数，等待iPhone网络连接','CarPlay会话已建立，等待视频','已收到视频配置'])
 const status=(s:string,detail='')=>send({type:hadVideo&&handshakeStatuses.has(s)?'diagnostic':'status',status:s,detail})
 let attemptStarted=0,totalVideoFrames=0,btReceivedBytes=0,btSentBytes=0,negotiations=0,lastStage='初始化'
@@ -36,7 +38,7 @@ function nativeList(){return new Promise<any>((resolve,reject)=>{const p=spawn(p
 function network(cfg:any){const nics=os.networkInterfaces(),selected=nics[cfg.networkInterface];if(!selected)throw new Error('请选择接收端网络接口：移动热点虚拟接口或现有局域网Wi-Fi接口')
  return receiverNetwork(selected)
 }
-async function begin(cfg:any){attemptStarted=Date.now();settings=cfg;currentFps=cfg.fps;stopRequested=false;bluetoothReleased=false;controlConnections=0;networkConfirmed=false;let controlSequence=0;diagnostic('接收进程启动',{mode:cfg.wirelessMode,requestedFps:cfg.fps,width:cfg.width,height:cfg.height});const signer=new LocalSigner(path.join(dataDir,'authentication'));const identity=loadOrCreateIdentity();const nic=network(cfg);diagnostic('网络参数选定',{family:nic.family,alternateFamily:nic.alternateFamily||'none',ipv6ScopeValid:!!nic.scope,channel:cfg.channel,accessPointProvided:!!cfg.accessPointMac});const bt=await nativeList();diagnostic('蓝牙枚举完成',{pairedDevices:bt.devices.length,selectedPresent:bt.devices.some((d:any)=>d.address===cfg.targetBluetooth)})
+async function begin(cfg:any){attemptStarted=Date.now();settings=cfg;currentFps=cfg.fps;stopRequested=false;bluetoothReleased=false;controlConnections=0;networkConfirmed=false;let controlSequence=0;const bench=createTestBenchPlan(cfg.testBenchProfile,{mfi32SilentSeen:cfg.testBenchMfi32SilentSeen===true,crashOnPostRecordIapLink:cfg.testBenchCrashIapLink,crashOnTunnelType130:cfg.testBenchCrashTunnel130});diagnostic('接收进程启动',{mode:cfg.wirelessMode,requestedFps:cfg.fps,width:cfg.width,height:cfg.height,testBench:bench.id,reference:bench.reference||undefined,sourceCanvas:bench.sourceCanvas,airplayVideo:bench.airplayVideo,receiverCanvas:bench.receiverCanvas,mainViewAreas:!bench.omitMainViewArea,setupViewAreas:!bench.omitSetupViewAreas});const signer=new LocalSigner(path.join(dataDir,'authentication'));const identity=loadOrCreateIdentity();const nic=network(cfg);diagnostic('网络参数选定',{family:nic.family,alternateFamily:nic.alternateFamily||'none',ipv6ScopeValid:!!nic.scope,channel:cfg.channel,accessPointProvided:!!cfg.accessPointMac});const bt=await nativeList();diagnostic('蓝牙枚举完成',{pairedDevices:bt.devices.length,selectedPresent:bt.devices.some((d:any)=>d.address===cfg.targetBluetooth)})
  videoGate=new VideoFrameGate({send:frame=>send({type:'video-frame',...frame}),pause:paused=>(active||videoOwner)?.setMainVideoBackpressure(paused),requestKey:()=>(active||videoOwner)?.forceMainKeyframe()})
  if(stopRequested)return
  if(!bt.devices.some((d:any)=>d.address===cfg.targetBluetooth))throw new Error('请选择已在Windows中配对的iPhone')
@@ -44,7 +46,8 @@ async function begin(cfg:any){attemptStarted=Date.now();settings=cfg;currentFps=
  const armVideoDeadline=()=>{if(videoDeadline)clearTimeout(videoDeadline);videoDeadline=setTimeout(()=>{if(!hadVideo&&!stopRequested){status(networkConfirmed?'CarPlay视频连接超时':'iPhone网络连接超时',networkConfirmed?'请检查当前无线模式的网络接口和防火墙':networkWaitDetail);shutdown()}},45000)}
  const deviceId=accessoryDeviceId(identity.pubRaw)
  const icons=[256,512].map(size=>({widthPixels:size,heightPixels:size,data:fs.readFileSync(path.join(process.env.WINPLAY_RESOURCES!,'icons',`winplay-${size}.png`))}))
- const config={networkScope:nic.scope,deviceName:'WinPlay',deviceId,btMac:bt.adapter,sourceVersion:'950.7.1',hevc:false,h264:true,main:{widthPixels:cfg.width,heightPixels:cfg.height,fps:cfg.fps,primaryInputDevice:1,viewArea:{top:0,bottom:0,left:0,right:0},safeArea:{top:0,bottom:0,left:0,right:0},safeAreaDrawOutside:true},port:17000,entertainmentSampleRate:48000 as const,audioVolume:(type:number)=>type===2?settings.callVolume:type===1?1:settings.mediaVolume,audioDevice:()=>settings.outputDevice||undefined,audioInputDevice:()=>settings.inputDevice||undefined,mfi:signer,oemLabel:'WinPlay',icons,rightHandDrive:false}
+ const geometry=bench.airplayVideo??bench.display,infoIdentity=bench.infoIdentity
+ const config={networkScope:nic.scope,deviceName:bench.identity.name,deviceModel:infoIdentity?.model??bench.identity.model,manufacturer:infoIdentity?.manufacturer??bench.identity.manufacturer,deviceId,btMac:bt.adapter,sourceVersion:infoIdentity?.sourceVersion??bench.identity.sourceVersion,hevc:false,h264:true,main:{widthPixels:geometry?.width??cfg.width,heightPixels:geometry?.height??cfg.height,widthPhysicalMm:geometry?.widthPhysicalMm,heightPhysicalMm:geometry?.heightPhysicalMm,fps:geometry?.fps??cfg.fps,primaryInputDevice:1,...(bench.omitMainViewArea?{}:{viewArea:{top:0,bottom:0,left:0,right:0}}),safeArea:{top:0,bottom:0,left:0,right:0},safeAreaDrawOutside:true},port:17000,entertainmentSampleRate:48000 as const,disableAudioOutput:bench.disableAudioOutput,audioVolume:(type:number)=>type===2?settings.callVolume:type===1?1:settings.mediaVolume,audioDevice:()=>settings.outputDevice||undefined,audioInputDevice:()=>settings.inputDevice||undefined,mfi:signer,oemLabel:bench.identity.manufacturer,icons,rightHandDrive:false,...bench.id==='carletter-mrkkoo'?{testBench:{crashOnPostRecordIapLink:bench.crashOnPostRecordIapLink===true,crashOnTunnelType130:bench.crashOnTunnelType130===true}}:bench.omitSetupViewAreas?{testBench:{omitSetupViewAreas:true}}:{}}
  let activeLink:IapLink,bootstrapAccessory:Accessory|undefined;const accessories=new Set<Accessory>(),openLinks=new Set<IapLink>()
  const applyGuard=(fps:number)=>{config.main.fps=fps;currentFps=fps;guard=new FrameRateFallback(fps,next=>{
   if(stopRequested||hadVideo)return
@@ -55,6 +58,7 @@ async function begin(cfg:any){attemptStarted=Date.now();settings=cfg;currentFps=
  })};applyGuard(cfg.fps)
  server=net.createServer(socket=>{if(stopRequested||sessions.size>=8){socket.destroy();return}controlSockets.add(socket);controlConnections=controlSockets.size;if(!networkConfirmed)status('网络控制连接已到达','连接数：'+controlConnections);const stack=new CpStack({...config,main:{...config.main}});sessions.add(stack);stack.setAudioActive(true)
   const connectionId=++controlSequence;diagnostic('网络控制连接到达',{connection:connectionId,peerFamily:socket.remoteFamily,localPort:socket.localPort,peerPort:socket.remotePort});socket.on('error',error=>diagnostic('网络控制套接字错误',{connection:connectionId,...errorInfo(error)}));socket.on('close',hadError=>diagnostic('网络控制套接字关闭',{connection:connectionId,hadError,videoReceived:hadVideo}));
+  let benchRecordAt=0
   stack.on('session-active',()=>{
    if(stopRequested||!sessions.has(stack)||!stack.hasVerifiedSession)return
    if(active&&active!==stack){diagnostic('拒绝额外会话',{connection:connectionId});stack.stop();return}
@@ -63,6 +67,15 @@ async function begin(cfg:any){attemptStarted=Date.now();settings=cfg;currentFps=
    // pair-verify, target-device selection and the authenticated RECORD request.
    networkConfirmed=true;handoffRecovery?.networkConnected();if(networkDeadline){clearTimeout(networkDeadline);networkDeadline=undefined}if(first&&currentFps<=60)armVideoDeadline()
    diagnostic('CarPlay会话建立',{connection:connectionId});status('CarPlay会话已建立，等待视频');guard?.negotiationStarted()
+  })
+  stack.on('record-written',()=>{if(bench.id==='carletter-mrkkoo'&&!benchRecordAt)benchRecordAt=Date.now()})
+  stack.on('test-bench-fault',(fault:{kind:string})=>{
+   if(bench.id!=='carletter-mrkkoo')return
+   const recordElapsedMs=benchRecordAt?Date.now()-benchRecordAt:0
+   const delayMs=Math.max(0,(bench.rebootAfterRecordMs??650)-recordElapsedMs)
+   send({type:'bench-event',profile:bench.id,event:{code:'receiver-reboot-scheduled',kind:fault.kind,recordElapsedMs,delayMs}})
+   diagnostic('兼容性台架：CarLetter复位注入',{kind:fault.kind,recordElapsedMs,delayMs})
+   if(!benchRebootTimer)benchRebootTimer=setTimeout(()=>{benchRebootTimer=undefined;diagnostic('兼容性台架：模拟接收端复位',{kind:fault.kind});shutdown()},delayMs)
   })
   stack.on('video-config',(data:Buffer)=>{if(stopRequested||active&&active!==stack)return;videoOwner=stack;const generation=videoGate?.configure(data);diagnostic('视频配置到达',{connection:connectionId,generation,configBytes:data.length,requestedWidth:cfg.width,requestedHeight:cfg.height});status('已收到视频配置');send({type:'video-config',data,generation,width:cfg.width,height:cfg.height})})
   stack.on('video-frame',(data:Buffer)=>{if(stopRequested||active&&active!==stack)return;videoOwner=stack;receivedFrames++;totalVideoFrames++;if(videoRecovery){clearTimeout(videoRecovery);videoRecovery=undefined;diagnostic('视频通道恢复',{connection:connectionId});status('正在接收CarPlay视频')}if(!hadVideo){hadVideo=true;diagnostic('视频首帧到达',{connection:connectionId,frameBytes:data.length});guard?.videoStarted();if(videoDeadline)clearTimeout(videoDeadline);status('正在接收CarPlay视频');send({type:'connected'})}videoGate?.push(data,Number(process.hrtime.bigint()/1000n))})
@@ -84,7 +97,7 @@ async function begin(cfg:any){attemptStarted=Date.now();settings=cfg;currentFps=
  let stream:Duplex
  status('连接iPhone蓝牙RFCOMM服务');bluetooth=spawn(process.env.WINPLAY_NATIVE!,['bluetooth',cfg.targetBluetooth],{windowsHide:true});let bluetoothError='';bluetooth.stderr!.on('data',b=>bluetoothError=(bluetoothError+b).slice(-512));bluetooth.on('error',()=>{status('蓝牙桥接启动失败');shutdown()});bluetooth.on('exit',code=>{if(stopRequested||bluetoothReleased||networkConfirmed)return;if(!hadVideo&&code!==0){status('蓝牙RFCOMM连接失败',bluetoothError);shutdown()}})
   let firstBluetoothData=true;stream=new Duplex({read(){},write(chunk,_encoding,cb){btSentBytes+=chunk.length;bluetooth!.stdin!.write(chunk,cb)}});bluetooth.stdout!.on('data',b=>{btReceivedBytes+=b.length;if(firstBluetoothData){firstBluetoothData=false;diagnostic('蓝牙首批数据到达',{bytes:b.length})}stream.push(b)});bluetooth.stdout!.on('end',()=>{diagnostic('蓝牙接收通道关闭',{btReceivedBytes,btSentBytes,released:bluetoothReleased});stream.push(null)});stream.on('close',()=>bluetooth?.kill());bluetooth.on('exit',(code,signal)=>diagnostic('蓝牙桥接退出',{exitCode:code,signal,released:bluetoothReleased,videoReceived:hadVideo,btReceivedBytes,btSentBytes}));
- const handoff={ssid:cfg.ssid,password:cfg.password,channel:cfg.channel,btMac:bt.adapter,apMac:accessPointIdentifier(cfg,nic.mac),host:nic.host,port:17000,pk:identity.pkHex,serial:'WINPLAY-'+identity.pairingId.toUpperCase()}
+ const handoff={ssid:cfg.ssid,password:cfg.password,channel:cfg.channel,btMac:bt.adapter,apMac:accessPointIdentifier(cfg,nic.mac),host:nic.host,port:17000,pk:identity.pkHex,serial:'WINPLAY-'+identity.pairingId.toUpperCase(),receiverName:bench.identity.name,receiverModel:bench.identity.model,receiverManufacturer:bench.identity.manufacturer,receiverSourceVersion:bench.identity.sourceVersion,accessoryVersion:bench.identity.accessoryVersion}
  status('网络发现：连接参数已准备/'+nic.family)
  handoffRecovery=new HandoffRecovery({alternateHost:nic.alternateHost,onFallback:host=>{
   if(stopRequested||networkConfirmed||!bootstrapAccessory?.authenticated)return;
@@ -93,7 +106,8 @@ async function begin(cfg:any){attemptStarted=Date.now();settings=cfg;currentFps=
   bootstrapAccessory.startCarPlay(true).catch(()=>{if(!stopRequested&&!networkConfirmed)status('网络发现：备用连接参数未能发送，保留原网络等待期限')})
  },onWait:cfg.wirelessMode==='lan'?()=>{if(!stopRequested&&!networkConfirmed)status('仍在等待iPhone网络连接',networkWaitDetail)}:undefined})
  if(networkConfirmed)handoffRecovery.networkConnected()
- const bindAccessory=(link:IapLink,tunnel=false)=>{const previous=accessory;activeLink=link;openLinks.add(link);const current=new Accessory(link,signer,handoff,{bootstrap:!tunnel,canStart:()=>!stopRequested&&!networkConfirmed});accessory=current;accessories.add(current);if(!tunnel)bootstrapAccessory=current
+ const bindAccessory=(link:IapLink,tunnel=false)=>{const previous=accessory;activeLink=link;openLinks.add(link);const current=new Accessory(link,signer,handoff,{bootstrap:!tunnel,canStart:()=>!stopRequested&&!networkConfirmed,testBenchMfiMode:bench.mfiMode});accessory=current;accessories.add(current);if(!tunnel)bootstrapAccessory=current
+  current.on('test-bench-event',(event:object)=>send({type:'bench-event',profile:bench.id,event}))
   current.on('closed',()=>{openLinks.delete(link);accessories.delete(current)})
   current.on('availability',available=>{if(!tunnel&&!available&&negotiations)handoffRecovery?.cancel()})
   current.on('status',s=>{if(!stopRequested&&accessory===current){status(s);if(tunnel&&current.authenticated){bluetoothReleased=true;previous?.close();bluetooth?.kill()}}});current.on('negotiation',()=>{if(!stopRequested&&accessory===current){
@@ -116,7 +130,7 @@ async function begin(cfg:any){attemptStarted=Date.now();settings=cfg;currentFps=
  ticker=setInterval(()=>{videoGate?.tick();send({type:'metrics',requested:settings.fps,attempt:currentFps,receivedFps:receivedFrames});receivedFrames=0;if(++videoDiagnosticTick%10===0)reportAudioTransport();if(videoDiagnosticTick%10===0&&videoGate)send({type:'video-diagnostic',...videoGate.diagnostics()});if(playing)send({type:'position',positionMs:playing.position()})},1000)
  send({type:'started',requested:cfg.fps});status(cfg.wirelessMode==='lan'?'局域网接收已启动，请确认两端在同一Wi-Fi':'本机热点接收已启动，请让iPhone接入Windows移动热点')
 }
-function shutdown(){if(stopRequested)return;diagnostic('接收结束汇总',{lastStage,controlConnections,negotiations,totalVideoFrames,btReceivedBytes,btSentBytes,videoReceived:hadVideo,authenticated:!!accessory?.authenticated});stopRequested=true;videoGate?.close();videoGate=undefined;videoOwner=undefined;playing?.close();guard?.cancel();handoffRecovery?.cancel();if(networkDeadline)clearTimeout(networkDeadline);if(videoRecovery)clearTimeout(videoRecovery);if(ticker)clearInterval(ticker);if(videoDeadline)clearTimeout(videoDeadline);for(const stack of [...sessions])stack.stop();sessions.clear();accessory?.close();setIapRelayFactory(undefined);bluetooth?.kill();closeMedia();bonjour?.destroy();server?.close();hadVideo=false;send({type:'stopped'});setTimeout(()=>process.exit(0),250).unref()}
+function shutdown(){if(stopRequested)return;diagnostic('接收结束汇总',{lastStage,controlConnections,negotiations,totalVideoFrames,btReceivedBytes,btSentBytes,videoReceived:hadVideo,authenticated:!!accessory?.authenticated});stopRequested=true;if(benchRebootTimer)clearTimeout(benchRebootTimer);benchRebootTimer=undefined;videoGate?.close();videoGate=undefined;videoOwner=undefined;playing?.close();guard?.cancel();handoffRecovery?.cancel();if(networkDeadline)clearTimeout(networkDeadline);if(videoRecovery)clearTimeout(videoRecovery);if(ticker)clearInterval(ticker);if(videoDeadline)clearTimeout(videoDeadline);for(const stack of [...sessions])stack.stop();sessions.clear();accessory?.close();setIapRelayFactory(undefined);bluetooth?.kill();closeMedia();bonjour?.destroy();server?.close();hadVideo=false;send({type:'stopped'});setTimeout(()=>process.exit(0),250).unref()}
 process.on('message',async(msg:any)=>{try{
  if(msg.command==='start')await begin(msg.settings)
  if(msg.command==='stop')shutdown()

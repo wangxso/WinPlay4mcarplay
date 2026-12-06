@@ -1,4 +1,11 @@
 const test=require('node:test'),assert=require('node:assert/strict');const {physicalDisplay,videoSize,dipVideoBounds}=require('../src/display-settings.cjs');
+test('test receiver canvas stays independent from monitor pixels and fits as a window',()=>{
+ const display={bounds:{x:0,y:0,width:1920,height:1080},workArea:{x:0,y:0,width:1920,height:1080},scaleFactor:1};
+ const fit=videoPresentationSize({width:1920,height:1080,fullScreen:true,strictPixels:true},display,{width:1920,height:1080,verified:true},{width:1920,height:720,stretch:true});
+ assert.equal(fit.fullScreen,false);assert.equal(fit.strictPixels,false);
+ assert.deepEqual([fit.renderWidth,fit.renderHeight,fit.stretchVideo],[1920,720,true]);
+ assert.deepEqual([fit.width,fit.height],[960,540]);
+});
 test('custom video pixel size stays fixed at Windows DPI factors',()=>{for(const scaleFactor of [1,1.25,1.5,1.75,2]){const d={bounds:{x:0,y:0,width:1920/scaleFactor,height:1080/scaleFactor},scaleFactor};const physical=physicalDisplay(d);assert.equal(physical.width,1920);assert.equal(physical.height,1080);const size=videoSize({width:1280,height:720},physical);assert.deepEqual(size,{width:1280,height:720,fullScreen:false});assert.equal(dipVideoBounds(d,size).width,Math.round(1280/scaleFactor))}});
 test('maximum custom size and fullscreen select full monitor pixels',()=>{const p={width:2560,height:1440,verified:true};assert.deepEqual(videoSize({fullScreen:true,width:1280,height:720},p),{width:2560,height:1440,fullScreen:true});assert.equal(videoSize({width:2560,height:1440,verified:true},p).fullScreen,true);assert.throws(()=>videoSize({width:2562,height:720},p),/2560×1440/);assert.throws(()=>videoSize({width:1280,height:1442},p),/2560×1440/)});
 test('native monitor rect corrects rounded Electron DIP dimensions before fullscreen negotiation',()=>{
@@ -18,7 +25,7 @@ test('native monitor matching uses the converted centre across mixed DPI and neg
  assert.equal(unmatched.x,10000);assert.equal(unmatched.width,1920);
 });
 
-const {presentationSize}=require('../src/display-settings.cjs');
+const {presentationSize,videoPresentationSize}=require('../src/display-settings.cjs');
 test('fit mode defaults to bounded logical size without changing negotiated pixels',()=>{
  for(const scaleFactor of [1,1.25,1.5,1.75,2]){
  const display={bounds:{x:0,y:0,width:2560/scaleFactor,height:1440/scaleFactor},workArea:{x:0,y:0,width:2560/scaleFactor,height:1400/scaleFactor},scaleFactor};

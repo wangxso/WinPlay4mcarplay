@@ -35,4 +35,5 @@ export class LocalSigner implements MfiSigner {
  async certificate(){return this.cert}
  async protocolMajor(){return 3}
  async sign(digest:Buffer){if(digest.length!==32)throw new Error('MFi3签名摘要长度错误');return Buffer.from(p256.sign(digest,this.key,{prehash:false,lowS:false}).toCompactRawBytes())}
+ async signLegacy(digest:Buffer){if(digest.length!==20)throw new Error('MFi2签名摘要长度错误');return Buffer.from(p256.sign(digest,this.key,{prehash:false,lowS:false}).toCompactRawBytes())}
 }

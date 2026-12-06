@@ -15,7 +15,7 @@
     <button class="nav active" data-page="connection"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M10 18h4M3 8a8 8 0 0 0 0 8M21 8a8 8 0 0 1 0 8"/></svg><span data-i18n="连接">连接</span></button>
     <button class="nav" data-page="display"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span data-i18n="显示">显示</span></button>
     <button class="nav" data-page="audio"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/></svg><span data-i18n="音频">音频</span></button>
-    <button class="nav" data-page="peripheral"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zM5 11v1a7 7 0 0 0 14 0v-1M12 18v3"/></svg><span data-i18n="车机外设模拟">车机外设模拟</span></button>
+    <button class="nav" data-page="peripheral"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zM5 11v1a7 7 0 0 0 14 0v-1M12 18v3"/></svg><span data-i18n="兼容性台架">兼容性台架</span></button>
     <button class="nav" data-page="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span data-i18n="关于">关于</span></button>
     <button class="nav" data-page="donation"><svg viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8z"/></svg><span data-i18n="捐赠">捐赠</span></button>
   </nav>
@@ -120,7 +120,38 @@
   <div class="card"><div class="now-playing"><img id="artwork" alt="专辑封面" data-i18n-alt="专辑封面" hidden><div><strong id="track-title" data-i18n="等待iPhone上报媒体信息">等待iPhone上报媒体信息</strong><p id="track-artist"></p></div></div><input id="seek" type="range" min="0" max="1" value="0" disabled><div class="row"><small id="progress">00:00 / 00:00</small><div class="actions"><button id="previous" data-i18n="上一首">上一首</button><button id="playpause" data-i18n="播放/暂停">播放/暂停</button><button id="next" data-i18n="下一首">下一首</button></div></div></div>
 </section>
 <section id="peripheral" class="page" hidden>
-  <header><h1 data-i18n="车机外设模拟">车机外设模拟</h1></header>
+  <header><h1 data-i18n="兼容性台架">兼容性台架</h1></header>
+  <p class="caption" data-i18n="WinPlay兼容性台架说明">WinPlay可按公开问题模拟少量已知接收端行为。台架结果是协议级证据，不代表真实车型通过。</p>
+  <h2 class="section-title" data-i18n="接收端测试方案">接收端测试方案</h2>
+  <div class="card">
+    <label class="setting-row"><span data-i18n="台架方案">台架方案</span><select id="bench-profile">
+      <option value="off" data-i18n="普通WinPlay接收端">普通WinPlay接收端</option>
+      <option value="carletter-mrkkoo" data-i18n="CarLetterMRKOO方案">CarLetter / MRKOO（#223）</option>
+      <option value="vw3161-mfi" data-i18n="VW3161MFi方案">Volkswagen VW3161（#230）</option>
+      <option value="wide-2560x1200" data-i18n="宽屏几何方案">宽屏几何 2560×1200（#127 / PR #129）</option>
+      <option value="chery-149" data-i18n="奇瑞Tiggo方案">奇瑞Tiggo方案 (#149)</option>
+    </select></label>
+    <p id="bench-description" class="caption"></p>
+    <div id="bench-chery-geometry" class="bench-geometry" hidden>
+      <div><span data-i18n="CarWith源画布">CarWith源画布</span><strong>1920&times;720</strong></div>
+      <div><span data-i18n="AirPlay视频输出">AirPlay视频输出</span><strong>1280&times;720 @ 30fps</strong></div>
+      <div><span data-i18n="接收端显示区域">接收端显示区域</span><strong>1920&times;720</strong></div>
+      <p id="bench-chery-observed" class="caption"></p>
+      <p class="caption" data-i18n="使用 mcarplay 共存调试包记录：宽屏布局请求 1920×720、实际源 SPS 与发出的 VideoConfig 1280×720；WinPlay 显示实际解码尺寸。在 1920×720 测试画布点左、中、右核对触控。">使用 mcarplay 共存调试包记录：宽屏布局请求 1920×720、实际源 SPS 与发出的 VideoConfig 1280×720；WinPlay 显示实际解码尺寸。在 1920×720 测试画布点左、中、右核对触控。</p>
+    </div>
+    <div id="bench-carletter-options" hidden>
+      <label class="setting-row"><span data-i18n="在iAPLINK探测后模拟复位">在iAPLINK探测后模拟复位</span><input id="bench-crash-iaplink" class="switch" type="checkbox" checked></label>
+      <label class="setting-row"><span data-i18n="在type130隧道后模拟复位">在type-130隧道后模拟复位</span><input id="bench-crash-tunnel" class="switch" type="checkbox" checked></label>
+    </div>
+    <div class="bench-result">
+      <strong data-i18n="台架进度">台架进度</strong>
+      <p id="bench-progress" class="caption result"></p>
+      <p id="bench-last-event" class="caption result" hidden></p>
+      <button id="bench-reset-mfi" data-i18n="重置VW3161试验进度" hidden>重置VW3161试验进度</button>
+    </div>
+    <p class="caption" data-i18n="选择方案后重新启动接收">选择方案后，点击底部“启动接收”或“应用并重新连接”使其生效。</p>
+  </div>
+  <h2 class="section-title" data-i18n="车机外设模拟">车机外设模拟</h2>
   <p class="caption" data-i18n="模拟语音按键与中控旋钮，操作会发送给当前CarPlay会话。">模拟语音按键与中控旋钮，操作会发送给当前CarPlay会话。</p>
   <h2 class="section-title" data-i18n="语音按键">语音按键</h2>
   <div class="card">
