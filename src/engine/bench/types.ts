@@ -5,8 +5,9 @@ export const BENCH_EVENT_NAMES = [
   'network.cancelled', 'endpoint.discovered', 'endpoint.pending', 'endpoint.probed', 'pair.setup.completed', 'pair.verify.completed', 'pairing.rejected',
   'session.generation.started', 'network.profile.rotated',
   'rtsp.setup.request', 'rtsp.setup.completed', 'rtsp.record.request', 'rtsp.record.completed',
-  'video.tcp.connected', 'video.tcp.closed', 'video.config', 'video.first-frame', 'video.frame', 'video.recovery.started', 'video.keyframe.idr', 'audio.setup',
-  'audio.first-packet', 'audio.interrupted', 'audio.closed', 'touch.sent', 'touch.round-trip', 'mode.changed', 'rtsp.teardown.request',
+  'video.tcp.connected', 'video.tcp.closed', 'video.config', 'video.first-frame', 'video.frame', 'video.recovery.started', 'video.keyframe.idr', 'video.keyframe.requested', 'hid.report.sent', 'audio.setup',
+  'audio.first-packet', 'audio.packet', 'audio.frame', 'audio.interrupted', 'audio.closed', 'audio.focus.changed', 'feedback.received', 'media.timestamp',
+  'touch.sent', 'touch.round-trip', 'mode.changed', 'resource.preempted', 'resource.stream.stopped', 'screen.borrowed', 'screen.returned', 'viewArea.changed', 'rtsp.teardown.request',
   'transport.closed', 'session.closed', 'assertion.result', 'evidence.written'
 ] as const
 
@@ -68,6 +69,7 @@ export interface BenchMessage {
 
 export type BenchAction =
   | { type: 'delay'; transport: BenchTransport; ms: number; direction?: BenchDirection; generation?: number | 'current' | 'next' }
+  | { type: 'jitter'; transport: BenchTransport; minMs: number; maxMs: number; count?: number; direction?: BenchDirection; generation?: number | 'current' | 'next' }
   | { type: 'drop'; transport: BenchTransport; count: number; message?: BenchMessage; direction?: BenchDirection; generation?: number | 'current' | 'next' }
   | { type: 'hold'; resource: BenchResource; releaseAfter?: BenchEventName; generation?: number | 'current' | 'next' }
   | { type: 'repeat'; transport: BenchTransport; message: BenchMessage; count: number; gapMs: number; direction?: BenchDirection; generation?: number | 'current' | 'next' }

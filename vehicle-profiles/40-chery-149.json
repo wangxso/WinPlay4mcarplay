@@ -1,0 +1,21 @@
+{
+  "schema": "winplay-vehicle-profile/v1",
+  "id": "chery-149",
+  "label": "奇瑞 Tiggo (#149)",
+  "evidence": { "status": "project-regression", "reference": "mcarplay issue #149" },
+  "capabilitySet": "carplay-standard",
+  "deviceIdentity": { "name": "WinPlay", "model": "WinPlay", "manufacturer": "Roylyl", "sourceVersion": "950.7.1", "accessoryVersion": "1.3.0" },
+  "infoIdentity": { "model": "Tiggo", "manufacturer": "CHERY", "sourceVersion": "320.17.7" },
+  "displays": [{ "id": "main", "role": "main", "streamType": 110, "widthPixels": 1280, "heightPixels": 720, "widthPhysicalMm": 243, "heightPhysicalMm": 91, "fps": 30, "primaryInputDevice": 1, "featureFlags": 10 }],
+  "inputDevices": [
+    { "uuid": "2a2a2a2a", "name": "WinPlay Touchscreen", "displayId": "main", "kind": "multitouch", "maxContacts": 2 },
+    { "uuid": "2a2a2a2b", "name": "WinPlay Knob", "displayId": "main", "kind": "rotary" },
+    { "uuid": "2a2a2a2c", "name": "WinPlay Media", "displayId": "main", "kind": "media" },
+    { "uuid": "2a2a2a2d", "name": "WinPlay Telephony", "displayId": "main", "kind": "telephony" }
+  ],
+  "audio": { "enabled": true, "sampleRate": 48000, "formatPreset": "standard-48k", "streamLabels": ["MainAudio", "AltAudio", "Entertainment"] },
+  "behavior": { "omitMainViewArea": true, "omitSetupViewAreas": true },
+  "sourceCanvas": { "width": 1920, "height": 720 },
+  "airplayVideo": { "width": 1280, "height": 720, "fps": 30, "widthPhysicalMm": 243, "heightPhysicalMm": 91 },
+  "receiverCanvas": { "width": 1920, "height": 720, "stretch": true }
+}

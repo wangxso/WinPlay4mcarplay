@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/wangxso/WinPlay4mcarplay/blob/main/vehicle-profiles/schema/winplay-vehicle-profile-v1.schema.json",
+  "title": "WinPlay Vehicle Profile v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "label", "evidence", "capabilitySet", "deviceIdentity", "displays", "inputDevices", "audio"],
+  "properties": {
+    "schema": { "const": "winplay-vehicle-profile/v1" },
+    "id": { "$ref": "#/$defs/id" },
+    "label": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "evidence": { "$ref": "#/$defs/evidence" },
+    "capabilitySet": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "deviceIdentity": { "$ref": "#/$defs/identity" },
+    "infoIdentity": { "$ref": "#/$defs/infoIdentity" },
+    "displays": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/display" } },
+    "inputDevices": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/inputDevice" } },
+    "audio": { "$ref": "#/$defs/audio" },
+    "behavior": { "type": "object" },
+    "strict": { "$ref": "#/$defs/strict" },
+    "sourceCanvas": { "$ref": "#/$defs/size" },
+    "airplayVideo": { "$ref": "#/$defs/airplayVideo" },
+    "receiverCanvas": { "type": "object", "additionalProperties": false, "required": ["width", "height", "stretch"], "properties": { "width": { "$ref": "#/$defs/positiveInteger" }, "height": { "$ref": "#/$defs/positiveInteger" }, "stretch": { "type": "boolean" } } }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" },
+    "positiveInteger": { "type": "integer", "minimum": 1, "maximum": 16384 },
+    "identity": { "type": "object", "additionalProperties": false, "required": ["name", "model", "manufacturer", "sourceVersion"], "properties": { "name": { "type": "string", "minLength": 1, "maxLength": 128 }, "model": { "type": "string", "minLength": 1, "maxLength": 128 }, "manufacturer": { "type": "string", "minLength": 1, "maxLength": 128 }, "sourceVersion": { "type": "string", "minLength": 1, "maxLength": 128 }, "accessoryVersion": { "type": "string", "maxLength": 128 } } },
+    "infoIdentity": { "type": "object", "additionalProperties": false, "properties": { "model": { "type": "string", "minLength": 1, "maxLength": 128 }, "manufacturer": { "type": "string", "minLength": 1, "maxLength": 128 }, "sourceVersion": { "type": "string", "minLength": 1, "maxLength": 128 } } },
+    "evidence": { "type": "object", "additionalProperties": false, "required": ["status"], "properties": { "status": { "enum": ["project-regression", "synthetic-template", "captured"] }, "reference": { "type": "string", "maxLength": 256 }, "notes": { "type": "string", "maxLength": 1024 } } },
+    "insets": { "type": "object", "additionalProperties": false, "required": ["top", "bottom", "left", "right"], "properties": { "top": { "type": "integer", "minimum": 0 }, "bottom": { "type": "integer", "minimum": 0 }, "left": { "type": "integer", "minimum": 0 }, "right": { "type": "integer", "minimum": 0 } } },
+    "display": { "type": "object", "additionalProperties": false, "required": ["id", "role", "streamType", "widthPixels", "heightPixels"], "properties": { "id": { "$ref": "#/$defs/id" }, "role": { "enum": ["main", "cluster"] }, "streamType": { "type": "integer", "minimum": 100, "maximum": 255 }, "widthPixels": { "$ref": "#/$defs/positiveInteger" }, "heightPixels": { "$ref": "#/$defs/positiveInteger" }, "widthPhysicalMm": { "type": "number", "exclusiveMinimum": 0 }, "heightPhysicalMm": { "type": "number", "exclusiveMinimum": 0 }, "fps": { "type": "integer", "minimum": 1, "maximum": 240 }, "primaryInputDevice": { "type": "integer", "minimum": 0 }, "featureFlags": { "type": "integer", "minimum": 0 }, "viewAreas": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/insets" } }, "initialViewArea": { "type": "integer", "minimum": 0, "maximum": 15 }, "safeArea": { "$ref": "#/$defs/insets" }, "safeAreaDrawOutside": { "type": "boolean" }, "initialUrl": { "type": "string", "maxLength": 512 } } },
+    "inputDevice": { "type": "object", "additionalProperties": false, "required": ["uuid", "name", "kind"], "properties": { "uuid": { "type": "string", "pattern": "^[0-9a-fA-F]{1,16}$" }, "name": { "type": "string", "minLength": 1, "maxLength": 128 }, "displayId": { "$ref": "#/$defs/id" }, "kind": { "enum": ["multitouch", "single-touch", "rotary", "media", "telephony", "custom"] }, "maxContacts": { "type": "integer", "minimum": 1, "maximum": 10 }, "descriptorHex": { "type": "string", "pattern": "^(?:[0-9a-fA-F]{2}){1,8192}$" } } },
+    "audio": { "type": "object", "additionalProperties": false, "required": ["enabled", "sampleRate"], "properties": { "enabled": { "type": "boolean" }, "sampleRate": { "enum": [44100, 48000] }, "formatPreset": { "type": "string", "maxLength": 64 }, "formats": { "type": "array", "items": { "type": "object" } }, "latencies": { "type": "array", "items": { "type": "object" } }, "streamLabels": { "type": "array", "items": { "type": "string", "maxLength": 64 } }, "keepAliveSendStatsAsBody": { "type": "boolean" } } },
+    "strict": { "type": "object", "additionalProperties": false, "properties": { "idrWindowMs": { "type": "integer", "minimum": 1, "maximum": 10000 }, "feedbackJitterMs": { "type": "integer", "minimum": 0, "maximum": 5000 }, "resourceStopTimeoutMs": { "type": "integer", "minimum": 1, "maximum": 10000 }, "maxAvSyncOffsetMs": { "type": "integer", "minimum": 0, "maximum": 10000 } } },
+    "size": { "type": "object", "additionalProperties": false, "required": ["width", "height"], "properties": { "width": { "$ref": "#/$defs/positiveInteger" }, "height": { "$ref": "#/$defs/positiveInteger" } } },
+    "airplayVideo": { "type": "object", "additionalProperties": false, "required": ["width", "height"], "properties": { "width": { "$ref": "#/$defs/positiveInteger" }, "height": { "$ref": "#/$defs/positiveInteger" }, "fps": { "type": "integer", "minimum": 1, "maximum": 240 }, "widthPhysicalMm": { "type": "number", "exclusiveMinimum": 0 }, "heightPhysicalMm": { "type": "number", "exclusiveMinimum": 0 } } }
+  }
+}

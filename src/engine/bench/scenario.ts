@@ -51,6 +51,12 @@ function validateAction(actionValue: unknown, name: string): BenchAction {
       integer(action.ms, `${name}.ms`, 0, 60000)
       if (action.direction !== undefined && !['in', 'out'].includes(String(action.direction))) throw new Error(`${name}.direction is invalid`)
       return action as unknown as BenchAction
+    case 'jitter':
+      if (!transports.has(String(action.transport))) throw new Error(`${name}.transport is invalid`)
+      integer(action.minMs, `${name}.minMs`, 0, 60000); integer(action.maxMs, `${name}.maxMs`, Number(action.minMs), 60000)
+      if (action.count !== undefined) integer(action.count, `${name}.count`, 1, 10000)
+      if (action.direction !== undefined && !['in', 'out'].includes(String(action.direction))) throw new Error(`${name}.direction is invalid`)
+      return action as unknown as BenchAction
     case 'drop':
       if (!transports.has(String(action.transport))) throw new Error(`${name}.transport is invalid`)
       integer(action.count, `${name}.count`, 1, 10000)

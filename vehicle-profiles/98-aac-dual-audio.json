@@ -1,0 +1,12 @@
+{
+  "schema": "winplay-vehicle-profile/v1",
+  "id": "aac-dual-audio",
+  "label": "48 kHz AAC-LC + 导航/媒体双通道（合成数据）",
+  "evidence": { "status": "synthetic-template", "notes": "用于 AAC-LC MainAudio/AltAudio 分流、Ducking、抢占与恢复回归。" },
+  "capabilitySet": "carplay-standard",
+  "deviceIdentity": { "name": "Dual Audio Fixture", "model": "Audio-Synthetic", "manufacturer": "Fixture", "sourceVersion": "synthetic-1.0" },
+  "displays": [{ "id": "main", "role": "main", "streamType": 110, "widthPixels": 1920, "heightPixels": 1080, "fps": 60, "primaryInputDevice": 1, "featureFlags": 8, "viewAreas": [{ "top": 0, "bottom": 0, "left": 0, "right": 0 }] }],
+  "inputDevices": [{ "uuid": "2a2a2a2a", "name": "Dual Audio Fixture Touch", "displayId": "main", "kind": "multitouch", "maxContacts": 5 }],
+  "audio": { "enabled": true, "sampleRate": 48000, "formatPreset": "aac-48k-dual", "streamLabels": ["MainAudio navigation", "AltAudio media", "Entertainment AAC-LC"] },
+  "behavior": { "duckingDb": -12, "duckingRestoreMs": 300 }
+}

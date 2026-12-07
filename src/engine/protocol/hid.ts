@@ -81,7 +81,7 @@ function fingerCollection(xMax: number, yMax: number): number[] {
   ]
 }
 
-function multitouchDescriptor(xMax: number, yMax: number): Buffer {
+function multitouchDescriptor(xMax: number, yMax: number, contacts = TOUCH_CONTACTS): Buffer {
   const bytes: number[] = [
     0x05,
     0x0d, // Usage Page (Digitizers)
@@ -90,13 +90,13 @@ function multitouchDescriptor(xMax: number, yMax: number): Buffer {
     0xa1,
     0x01 // Collection (Application)
   ]
-  for (let i = 0; i < TOUCH_CONTACTS; i++) bytes.push(...fingerCollection(xMax, yMax))
+  for (let i = 0; i < contacts; i++) bytes.push(...fingerCollection(xMax, yMax))
   bytes.push(0xc0) // End Collection
   return Buffer.from(bytes)
 }
 
 /** The hidDevices entry for /info, sized to the display and linked to its UUID. */
-export function touchHidDevice(xMax: number, yMax: number, displayUuid: string): PlistValue {
+export function touchHidDevice(xMax: number, yMax: number, displayUuid: string, contacts = TOUCH_CONTACTS): PlistValue {
   return {
     hidProductID: 1,
     hidVendorID: 2,
@@ -104,7 +104,7 @@ export function touchHidDevice(xMax: number, yMax: number, displayUuid: string):
     uuid: TOUCH_HID_UID.toString(16),
     name: 'WinPlay Touchscreen',
     displayUUID: displayUuid,
-    hidDescriptor: multitouchDescriptor(xMax, yMax)
+    hidDescriptor: multitouchDescriptor(xMax, yMax, contacts)
   }
 }
 
@@ -368,4 +368,168 @@ export function mediaReport(index: number): Buffer {
 
 export function telephonyReport(index: number): Buffer {
   return Buffer.from([index & 0xff])
+}
+
+export interface HidReportLayout {
+  inputReportBytes: number
+  inputReportBytesById: Record<number, number>
+  contactCount: number
+  xMaximum: number
+  yMaximum: number
+  usagePages: number[]
+}
+
+/** Parse short and long HID items to discover the input report sizes and touch axes. */
+export function parseHidReportDescriptor(descriptor: Buffer): HidReportLayout {
+  let offset = 0
+  let usagePage = 0
+  let logicalMinimum = 0
+  let logicalMaximum = 0
+  let reportSize = 0
+  let reportCount = 0
+  let reportId = 0
+  let localUsages: number[] = []
+  let usageMinimum: number | undefined
+  const globalStack: Array<{ usagePage: number; logicalMinimum: number; logicalMaximum: number; reportSize: number; reportCount: number; reportId: number }> = []
+  const bitsById = new Map<number, number>()
+  const pages = new Set<number>()
+  let contactCount = 0
+  let xMaximum = 0
+  let yMaximum = 0
+  while (offset < descriptor.length) {
+    const prefix = descriptor[offset++]
+    if (prefix === 0xfe) {
+      if (offset + 2 > descriptor.length) throw new Error('truncated HID long item')
+      const length = descriptor[offset]
+      offset += 2
+      if (offset + length > descriptor.length) throw new Error('truncated HID long item payload')
+      offset += length
+      continue
+    }
+    const sizeCode = prefix & 0x03
+    const size = sizeCode === 3 ? 4 : sizeCode
+    const type = (prefix >> 2) & 0x03
+    const tag = (prefix >> 4) & 0x0f
+    if (offset + size > descriptor.length) throw new Error('truncated HID short item')
+    let unsigned = 0
+    for (let index = 0; index < size; index++) unsigned |= descriptor[offset + index] << (8 * index)
+    offset += size
+    const signed = size ? (unsigned & (1 << (size * 8 - 1)) ? unsigned - 2 ** (size * 8) : unsigned) : 0
+
+    if (type === 1) {
+      if (tag === 0) { usagePage = unsigned; pages.add(usagePage) }
+      else if (tag === 1) logicalMinimum = signed
+      else if (tag === 2) logicalMaximum = logicalMinimum < 0 ? signed : unsigned
+      else if (tag === 7) reportSize = unsigned
+      else if (tag === 8) reportId = unsigned
+      else if (tag === 9) reportCount = unsigned
+      else if (tag === 10) globalStack.push({ usagePage, logicalMinimum, logicalMaximum, reportSize, reportCount, reportId })
+      else if (tag === 11) {
+        const previous = globalStack.pop()
+        if (previous) ({ usagePage, logicalMinimum, logicalMaximum, reportSize, reportCount, reportId } = previous)
+      }
+    } else if (type === 2) {
+      if (tag === 0) localUsages.push(unsigned & 0xffff)
+      else if (tag === 1) usageMinimum = unsigned & 0xffff
+      else if (tag === 2) {
+        const first = usageMinimum ?? (unsigned & 0xffff)
+        const last = unsigned & 0xffff
+        for (let usage = first; usage <= last && localUsages.length < 256; usage++) localUsages.push(usage)
+        usageMinimum = undefined
+      }
+    } else if (type === 0) {
+      if (tag === 10) {
+        const collectionUsage = localUsages[0]
+        if (usagePage === 0x0d && collectionUsage === 0x22) contactCount++
+        localUsages = []
+        usageMinimum = undefined
+      } else if (tag === 8) {
+        const bits = reportSize * reportCount
+        bitsById.set(reportId, (bitsById.get(reportId) ?? 0) + bits)
+        if (usagePage === 0x01 && localUsages.includes(0x30)) xMaximum = Math.max(xMaximum, logicalMaximum)
+        if (usagePage === 0x01 && localUsages.includes(0x31)) yMaximum = Math.max(yMaximum, logicalMaximum)
+        localUsages = []
+        usageMinimum = undefined
+      } else if (tag === 9 || tag === 11) {
+        localUsages = []
+        usageMinimum = undefined
+      }
+    }
+  }
+  if (!bitsById.size) throw new Error('HID descriptor declares no input report')
+  const inputReportBytesById: Record<number, number> = {}
+  let inputReportBytes = 0
+  for (const [id, bits] of bitsById) {
+    const bytes = Math.ceil(bits / 8) + (id === 0 ? 0 : 1)
+    inputReportBytesById[id] = bytes
+    inputReportBytes = Math.max(inputReportBytes, bytes)
+  }
+  return { inputReportBytes, inputReportBytesById, contactCount, xMaximum, yMaximum, usagePages: [...pages] }
+}
+
+/** Build the selected profile's descriptor bytes. Custom hex descriptors pass through untouched. */
+export function profileHidDescriptor(device: { kind: string; maxContacts?: number; descriptorHex?: string }, width: number, height: number): Buffer {
+  if (device.kind === 'multitouch' || device.kind === 'single-touch') {
+    const contacts = device.kind === 'single-touch' ? 1 : Math.max(1, Math.min(10, device.maxContacts ?? TOUCH_CONTACTS))
+    return multitouchDescriptor(Math.max(1, width - 1), Math.max(1, height - 1), contacts)
+  }
+  if (device.kind === 'rotary') return knobDescriptor
+  if (device.kind === 'media') return mediaDescriptor
+  if (device.kind === 'telephony') return telephonyDescriptor
+  if (device.kind === 'custom' && device.descriptorHex) return Buffer.from(device.descriptorHex, 'hex')
+  throw new Error(`unsupported HID descriptor kind '${device.kind}'`)
+}
+
+export function profileHidDeviceEntry(
+  device: { uuid: string; name: string; kind: string; maxContacts?: number; descriptorHex?: string },
+  displayUuid: string | undefined,
+  width: number,
+  height: number
+): PlistValue {
+  const descriptor = profileHidDescriptor(device, width, height)
+  parseHidReportDescriptor(descriptor)
+  return {
+    hidProductID: 1,
+    hidVendorID: 2,
+    hidCountryCode: 0,
+    uuid: device.uuid.toLowerCase(),
+    name: device.name,
+    ...(displayUuid ? { displayUUID: displayUuid } : {}),
+    hidDescriptor: descriptor
+  }
+}
+
+export function touchReportFromLayout(contacts: Contact[], layout: HidReportLayout): Buffer {
+  const count = Math.max(1, Math.min(10, layout.contactCount || TOUCH_CONTACTS))
+  const report = Buffer.alloc(count * BYTES_PER_FINGER)
+  for (let index = 0; index < count; index++) {
+    const contact = contacts[index]
+    const offset = index * BYTES_PER_FINGER
+    report[offset] = contact?.id ?? index
+    report[offset + 1] = contact?.down ? 1 : 0
+    const maxX = layout.xMaximum || 0xffff
+    const maxY = layout.yMaximum || 0xffff
+    const x = Math.min(maxX, Math.max(0, Math.round(contact?.x ?? 0)))
+    const y = Math.min(maxY, Math.max(0, Math.round(contact?.y ?? 0)))
+    report.writeUInt16LE(Math.min(0xffff, x), offset + 2)
+    report.writeUInt16LE(Math.min(0xffff, y), offset + 4)
+  }
+  return report
+}
+
+export function mapNormalizedTouch(
+  x: number,
+  y: number,
+  display: { widthPixels: number; heightPixels: number },
+  insets?: { top: number; bottom: number; left: number; right: number }
+): { x: number; y: number } {
+  const area = insets ?? { top: 0, bottom: 0, left: 0, right: 0 }
+  const width = display.widthPixels - area.left - area.right
+  const height = display.heightPixels - area.top - area.bottom
+  const nx = Math.min(1, Math.max(0, Number.isFinite(x) ? x : 0))
+  const ny = Math.min(1, Math.max(0, Number.isFinite(y) ? y : 0))
+  return {
+    x: Math.round(area.left + nx * Math.max(0, width - 1)),
+    y: Math.round(area.top + ny * Math.max(0, height - 1))
+  }
 }

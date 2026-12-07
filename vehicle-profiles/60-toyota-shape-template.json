@@ -1,0 +1,12 @@
+{
+  "schema": "winplay-vehicle-profile/v1",
+  "id": "toyota-shape-template",
+  "label": "Toyota 横屏画像模板（合成数据）",
+  "evidence": { "status": "synthetic-template", "notes": "仅用于横屏能力组合回归；请用实车导出的 /info 与抓包行为替换身份和 HID 数据。" },
+  "capabilitySet": "carplay-standard",
+  "deviceIdentity": { "name": "Toyota Fixture", "model": "Toyota-Synthetic", "manufacturer": "Toyota", "sourceVersion": "synthetic-1.0", "accessoryVersion": "fixture" },
+  "displays": [{ "id": "main", "role": "main", "streamType": 110, "widthPixels": 1920, "heightPixels": 1080, "widthPhysicalMm": 310, "heightPhysicalMm": 174, "fps": 60, "primaryInputDevice": 1, "featureFlags": 8, "viewAreas": [{ "top": 0, "bottom": 0, "left": 0, "right": 0 }] }],
+  "inputDevices": [{ "uuid": "2a2a2a2a", "name": "Toyota Fixture Touch", "displayId": "main", "kind": "multitouch", "maxContacts": 5 }],
+  "audio": { "enabled": true, "sampleRate": 48000, "formatPreset": "standard-48k", "streamLabels": ["MainAudio", "Entertainment"] },
+  "behavior": {}
+}

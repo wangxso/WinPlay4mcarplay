@@ -1,0 +1,80 @@
+{
+  "carplay-standard": {
+    "features": 418060152546,
+    "audioFeatureFlags": 1099584244224,
+    "modes": {
+      "resources": [
+        { "resourceID": 1, "transferType": 1, "transferPriority": 100, "takeConstraint": 100, "borrowConstraint": 100, "unborrowConstraint": 100 },
+        { "resourceID": 2, "transferType": 1, "transferPriority": 100, "takeConstraint": 100, "borrowConstraint": 100, "unborrowConstraint": 100 }
+      ],
+      "appStates": [
+        { "appStateID": 2, "state": false },
+        { "appStateID": 1, "speechMode": -1 },
+        { "appStateID": 3, "state": false }
+      ]
+    },
+    "audioLatencies": [
+      { "type": 100 }, { "type": 100, "audioType": "default" }, { "type": 100, "audioType": "media" },
+      { "type": 100, "audioType": "telephony" }, { "type": 100, "audioType": "speechRecognition" },
+      { "type": 100, "audioType": "alert" }, { "type": 101 }, { "type": 101, "audioType": "default" },
+      { "type": 102, "audioType": "default" }
+    ],
+    "audioPresets": {
+      "standard-48k": {
+        "formats": [
+          { "type": 100, "audioType": "compatibility", "audioOutputFormats": 50172, "audioInputFormats": 16724 },
+          { "type": 101, "audioType": "compatibility", "audioOutputFormats": 50172 },
+          { "type": 100, "audioType": "default", "audioOutputFormats": 1879098364, "audioInputFormats": 1879064916 },
+          { "type": 100, "audioType": "alert", "audioOutputFormats": 1879098364 },
+          { "type": 100, "audioType": "media", "audioOutputFormats": 32768 },
+          { "type": 100, "audioType": "telephony", "audioOutputFormats": 1879064916, "audioInputFormats": 1879064916 },
+          { "type": 100, "audioType": "speechRecognition", "audioOutputFormats": 1879064916, "audioInputFormats": 1879064916 },
+          { "type": 101, "audioType": "default", "audioOutputFormats": 1879098364 },
+          { "type": 102, "audioType": "media", "audioOutputFormats": 8388608 }
+        ],
+        "latencies": [
+          { "type": 100 }, { "type": 100, "audioType": "default" }, { "type": 100, "audioType": "media" },
+          { "type": 100, "audioType": "telephony" }, { "type": 100, "audioType": "speechRecognition" },
+          { "type": 100, "audioType": "alert" }, { "type": 101 }, { "type": 101, "audioType": "default" },
+          { "type": 102, "audioType": "default" }
+        ]
+      },
+      "standard-44k": {
+        "formats": [
+          { "type": 100, "audioType": "compatibility", "audioOutputFormats": 4092, "audioInputFormats": 1364 },
+          { "type": 101, "audioType": "compatibility", "audioOutputFormats": 4092 },
+          { "type": 100, "audioType": "default", "audioOutputFormats": 1879052284, "audioInputFormats": 1879049556 },
+          { "type": 100, "audioType": "alert", "audioOutputFormats": 1879052284 },
+          { "type": 100, "audioType": "media", "audioOutputFormats": 2048 },
+          { "type": 100, "audioType": "telephony", "audioOutputFormats": 1879049556, "audioInputFormats": 1879049556 },
+          { "type": 100, "audioType": "speechRecognition", "audioOutputFormats": 1879049556, "audioInputFormats": 1879049556 },
+          { "type": 101, "audioType": "default", "audioOutputFormats": 1879052284 },
+          { "type": 102, "audioType": "media", "audioOutputFormats": 4194304 }
+        ],
+        "latencies": [
+          { "type": 100 }, { "type": 100, "audioType": "default" }, { "type": 100, "audioType": "media" },
+          { "type": 100, "audioType": "telephony" }, { "type": 100, "audioType": "speechRecognition" },
+          { "type": 100, "audioType": "alert" }, { "type": 101 }, { "type": 101, "audioType": "default" },
+          { "type": 102, "audioType": "default" }
+        ]
+      },
+      "pcm-48k": {
+        "formats": [
+          { "type": 100, "audioType": "compatibility", "audioOutputFormats": 50172, "audioInputFormats": 16724 },
+          { "type": 101, "audioType": "compatibility", "audioOutputFormats": 50172 },
+          { "type": 100, "audioType": "media", "audioOutputFormats": 32768 },
+          { "type": 100, "audioType": "telephony", "audioOutputFormats": 16724, "audioInputFormats": 16724 },
+          { "type": 101, "audioType": "default", "audioOutputFormats": 50172 },
+          { "type": 102, "audioType": "media", "audioOutputFormats": 32768 }
+        ]
+      },
+      "aac-48k-dual": {
+        "formats": [
+          { "type": 100, "audioType": "media", "audioOutputFormats": 32768 },
+          { "type": 101, "audioType": "default", "audioOutputFormats": 50172 },
+          { "type": 102, "audioType": "media", "audioOutputFormats": 8388608 }
+        ]
+      }
+    }
+  }
+}

@@ -33,8 +33,12 @@ import {
   mediaReport,
   TELEPHONY_HID_UID,
   TOUCH_HID_UID,
+  mapNormalizedTouch,
+  parseHidReportDescriptor,
+  profileHidDescriptor,
   telephonyReport,
-  touchReport
+  touchReport,
+  touchReportFromLayout
 } from './hid'
 import { IapTunnel } from './iapTunnel'
 import { KeepAliveServer } from './keepAliveServer'
@@ -42,6 +46,7 @@ import type { MfiSigner } from './mfiSigner'
 import { ntp64Now } from './ntp'
 import { PairSetup } from './pairSetup'
 import { PairVerify } from './pairVerify'
+import { inspectH264AccessUnit, inspectH264Config } from './nalu'
 import { buildResponse, parseMessages, type RtspRequest, type RtspResponse } from './rtspMessage'
 import { ScreenStream } from './screenStream'
 import { TimingSync } from './timingServer'
@@ -218,12 +223,14 @@ export class CpStack extends EventEmitter {
   private _speechActive = false
   /** True while this phone is the one whose audio reaches the sink. */
   private _audioActive = false
+  private _mainAudioOwner = 'unknown'
   private _mainVideoPaused = false
+  private _mainViewAreaIndex = 0
   private readonly _mainScreensTornDown = new WeakSet<ScreenStream>()
   /** The Windows audio receivers, so its start report finds the right stream. */
   private readonly _audioById = new Map<
     number,
-    { prof: CpAudioProfile; started: (firstSample: number) => void }
+    { prof: CpAudioProfile; stream: string; sampleRate: number; started: (firstSample: number) => void }
   >()
 
   constructor(private readonly cfg: CpStackConfig) {
@@ -527,6 +534,7 @@ export class CpStack extends EventEmitter {
         if (session.screen) this._mainScreensTornDown.add(session.screen)
         session.screen?.stop()
         session.screen = null
+        this._benchEvent('resource.stream.stopped', 'video-tcp', 'in', { resource: 'screen', streamType: type })
         this.emit('test-bench-event', { code: 'mbux-main-screen-torn-down', type })
         if (session.screenSuspendedByHost) this.emit('host-screen-suspended')
         continue
@@ -536,6 +544,7 @@ export class CpStack extends EventEmitter {
       this._benchEvent('audio.closed', 'audio-udp', 'in', { streamType: type })
       const [m] = session.audioMeta.splice(idx, 1)
       this._closeAudio(m)
+      this._benchEvent('resource.stream.stopped', 'audio-udp', 'in', { resource: type === STREAM_TYPE_ALT_AUDIO ? 'AltAudio' : 'MainAudio', streamType: type })
     }
     return { status: 200 }
   }
@@ -658,10 +667,19 @@ export class CpStack extends EventEmitter {
     if (Array.isArray(resources)) {
       for (const value of resources) {
         const resource = value as Record<string, PlistValue>
-        if (Number(resource.resourceID) !== 1 || resource.entity === undefined) continue
-        const screen = Number(resource.entity)
-        if (screen === 1) session.screenOwnedByAccessory = false
-        this.emit('test-bench-event', { code: `mbux-mode-screen-${screen}`, screen })
+        const resourceID = Number(resource.resourceID), entity = Number(resource.entity)
+        if (resource.entity === undefined || !Number.isFinite(entity)) continue
+        const resourceName = resourceID === 1 ? 'screen' : resourceID === 2 ? 'MainAudio' : `resource-${resourceID}`
+        const owner = entity === 1 ? 'phone' : entity === 2 ? 'receiver' : `entity-${entity}`
+        this._benchEvent('mode.changed', 'rtsp-control', 'in', { resource: resourceName, resourceID, owner, entity, action: entity === 2 ? 'preempt' : 'return' })
+        if (resourceID === 1) {
+          if (entity === 1) session.screenOwnedByAccessory = false
+          this.emit('test-bench-event', { code: `mbux-mode-screen-${entity}`, screen: entity })
+        } else if (resourceID === 2) {
+          const previousOwner = this._mainAudioOwner
+          this._mainAudioOwner = owner
+          if (entity === 2 && previousOwner !== 'receiver') this._benchEvent('resource.preempted', 'rtsp-control', 'in', { resource: resourceName, resourceID, owner })
+        }
       }
     }
     const appStates = params.appStates
@@ -760,6 +778,7 @@ export class CpStack extends EventEmitter {
    * only added once a playback-rate estimate exists, which we do not track yet).
    */
   private _buildFeedback(session: CpSession): RtspResponse {
+    this._benchEvent('feedback.received', 'rtsp-control', 'in', { expectedIntervalMs: 1000 })
     if (session.audioMeta.length === 0) return { status: 200 }
     const streams = session.audioMeta.map((m) => {
       const s: Record<string, PlistValue> = { type: m.type, sampleRate: m.sampleRate }
@@ -771,6 +790,7 @@ export class CpStack extends EventEmitter {
         const PLAYOUT_LATENCY_SEC = m.playoutLatencyMs / 1000
         const elapsedSec = Math.max(0, Number(nowNs - o.originNs) / 1e9 - PLAYOUT_LATENCY_SEC)
         const play = (o.firstSample + Math.round(elapsedSec * m.sampleRate)) >>> 0
+        this._benchEvent('media.timestamp', 'audio-udp', 'in', { stream: `audio:${m.type}`, timestampMs: play * 1000 / m.sampleRate, sampleRate: m.sampleRate })
         s.streamConnectionID = m.connectionID
         // hostTime is in the phone's synchronized clock domain (TimingSync); hostTimeRaw stays raw.
         s.timestamp = session.timing ? session.timing.syncedNtp() : ntp64Now()
@@ -831,7 +851,6 @@ export class CpStack extends EventEmitter {
         ) {
           console.log(`[cpStack] SETUP audio stream type ${type}`)
           respStreams.push(await this._setupAudio(sd, session, type))
-          this._benchEvent('audio.setup', 'audio-udp', 'in', { streamType: type })
         } else if (type === STREAM_TYPE_DATA) {
           if (session.recordResponseSent && this.cfg.testBench?.crashOnTunnelType130) {
             this.emit('test-bench-fault', { kind: 'tunnel-type-130' })
@@ -961,18 +980,33 @@ export class CpStack extends EventEmitter {
   sendTouches(contacts: { x: number; y: number; down: boolean; id: number }[]): void {
     const s = this._active
     if (!s) return
-    const report = touchReport(
-      contacts.map((c) => ({
-        id: c.id,
-        x: c.x * this.cfg.main.widthPixels,
-        y: c.y * this.cfg.main.heightPixels,
-        down: c.down
-      }))
-    )
+    const profile = this.cfg.vehicleProfile
+    const touchDevice = profile?.inputDevices.find(device => device.kind === 'multitouch' || device.kind === 'single-touch')
+    if (profile && !touchDevice) return
+    const display = touchDevice?.displayId
+      ? profile?.displays.find(item => item.id === touchDevice.displayId)
+      : profile?.displays.find(item => item.role === 'main')
+    const viewArea = display?.viewAreas?.[this._mainViewAreaIndex]
+    const mapped = contacts.map(contact => {
+      const point = mapNormalizedTouch(contact.x, contact.y, {
+        widthPixels: display?.widthPixels ?? this.cfg.main.widthPixels,
+        heightPixels: display?.heightPixels ?? this.cfg.main.heightPixels
+      }, viewArea)
+      return { id: contact.id, x: point.x, y: point.y, down: contact.down }
+    })
+    let report: Buffer
+    let uuid = TOUCH_HID_UID.toString(16)
+    if (touchDevice && display) {
+      const descriptor = profileHidDescriptor(touchDevice, display.widthPixels, display.heightPixels)
+      report = touchReportFromLayout(mapped, parseHidReportDescriptor(descriptor))
+      uuid = touchDevice.uuid
+    } else {
+      report = touchReport(mapped.map(contact => ({ ...contact, x: contact.x, y: contact.y })))
+    }
     this._benchEvent('touch.sent', 'touch-hid', 'out', { contactCount: contacts.length, bytes: report.length })
     this._sendEventCommand(
       s,
-      encodeBplist({ type: 'hidSendReport', uuid: TOUCH_HID_UID.toString(16), hidReport: report }),
+      encodeBplist({ type: 'hidSendReport', uuid, hidReport: report }),
       cseq => s.pendingTouchCseqs.add(cseq),
       'touch-hid'
     )
@@ -981,9 +1015,14 @@ export class CpStack extends EventEmitter {
   private _sendHidReport(uid: number, report: Buffer): void {
     const s = this._active
     if (!s) return
+    const kind = uid === KNOB_HID_UID ? 'rotary' : uid === MEDIA_HID_UID ? 'media' : uid === TELEPHONY_HID_UID ? 'telephony' : undefined
+    const profileDevice = kind ? this.cfg.vehicleProfile?.inputDevices.find(device => device.kind === kind) : undefined
+    if (this.cfg.vehicleProfile && !profileDevice) return
+    const profileUid = profileDevice ? Number.parseInt(profileDevice.uuid, 16) : uid
+    this._benchEvent('hid.report.sent', 'touch-hid', 'out', { uuid: profileDevice?.uuid ?? profileUid.toString(16), kind: kind ?? 'custom', bytes: report.length })
     this._sendEventCommand(
       s,
-      encodeBplist({ type: 'hidSendReport', uuid: uid.toString(16), hidReport: report })
+      encodeBplist({ type: 'hidSendReport', uuid: profileDevice?.uuid ?? profileUid.toString(16), hidReport: report })
     )
   }
 
@@ -999,15 +1038,15 @@ export class CpStack extends EventEmitter {
   }
 
   /** Momentary media key: send the index, then release (0). */
-  sendMedia(index: number): void {
+  sendMedia(index: number, momentary = true): void {
     this._sendHidReport(MEDIA_HID_UID, mediaReport(index))
-    this._sendHidReport(MEDIA_HID_UID, mediaReport(0))
+    if (momentary) this._sendHidReport(MEDIA_HID_UID, mediaReport(0))
   }
 
   /** Momentary telephony key: send the index, then release (0). */
-  sendTelephony(index: number): void {
+  sendTelephony(index: number, momentary = true): void {
     this._sendHidReport(TELEPHONY_HID_UID, telephonyReport(index))
-    this._sendHidReport(TELEPHONY_HID_UID, telephonyReport(0))
+    if (momentary) this._sendHidReport(TELEPHONY_HID_UID, telephonyReport(0))
   }
 
   /** Invokes Siri as a dedicated Siri button (R6 3.3.7.1.2): buttonDown(2) then buttonUp(3),
@@ -1133,6 +1172,7 @@ export class CpStack extends EventEmitter {
       }
     })
     this._sendEventCommand(session, body, cseq => { session.pendingChangeModesCseq = cseq })
+    this._benchEvent('mode.changed', 'rtsp-control', 'out', { resource: 'screen', resourceID: 1, owner: 'receiver', action: 'preempt' })
     this.emit('test-bench-event', { code: 'mbux-change-modes-sent', cseq: session.pendingChangeModesCseq })
     return true
   }
@@ -1154,6 +1194,7 @@ export class CpStack extends EventEmitter {
     }
     this._sendEventCommand(session, encodeBplist({ type: 'requestUI' }))
     session.screenSuspendedByHost = false
+    this._benchEvent('mode.changed', 'rtsp-control', 'out', { resource: 'screen', resourceID: 1, owner: 'phone', action: 'return' })
     this.emit('test-bench-event', { code: 'mbux-request-ui-result', ok: true })
     return true
   }
@@ -1205,6 +1246,16 @@ export class CpStack extends EventEmitter {
       channels = 2
     }
     const codec: CpAudioCodec = isAacLc ? 'aac-lc' : isOpus ? 'opus' : 'pcm'
+    this._benchEvent('audio.setup', 'audio-udp', 'in', {
+      stream: type === STREAM_TYPE_ALT_AUDIO ? 'AltAudio' : 'MainAudio',
+      streamType: type,
+      audioType: String(sd.audioType ?? 'media'),
+      codec,
+      audioFormat: fmt,
+      sampleRate,
+      channels,
+      audioLatencyMs
+    })
     const meta = {
       type,
       sampleRate,
@@ -1227,6 +1278,10 @@ export class CpStack extends EventEmitter {
       realtime: prof.audioType !== 3,
       device: this.cfg.audioDevice?.() || undefined,
       benchGeneration: this.cfg.benchGeneration ?? 0,
+      benchObserve: this.cfg.benchScenario === true,
+      benchScenario: this.cfg.benchScenario === true,
+      benchStrict: this.cfg.strictConformance === true,
+      benchStream: type === 101 ? 'AltAudio' : 'MainAudio',
       benchFault: this.cfg.benchFault
     }
     const receiver = await openAudioReceiver(key, audioOpts, (id, firstSample) => this._audioStarted(id, firstSample))
@@ -1264,6 +1319,8 @@ export class CpStack extends EventEmitter {
     // /feedback and brackets the mic, which runs while audio flows.
     this._audioById.set(receiverId, {
       prof,
+      stream: type === STREAM_TYPE_ALT_AUDIO ? 'AltAudio' : 'MainAudio',
+      sampleRate,
       started: (firstSample: number) => {
         meta.origin = { firstSample, originNs: process.hrtime.bigint() }
         if (!inputKey || meta.micStreamId != null) return
@@ -1372,9 +1429,14 @@ export class CpStack extends EventEmitter {
       }
     })
     // config carries the codec_data record; frames carry the decrypted length-prefixed NALs.
+    let videoDimensions: { width?: number; height?: number } = {}
+    let videoLengthSize = 4
     screen.on('config', (codecData: Buffer) => {
+      const config = screenCodec === 'h264' ? inspectH264Config(codecData) : {}
+      videoDimensions = { width: config.width, height: config.height }
+      videoLengthSize = config.lengthSize ?? 4
       this.emit(configEvent, codecData)
-      if (!isCluster) this._benchEvent('video.config', 'video-tcp', 'in', { bytes: codecData.length })
+      if (!isCluster) this._benchEvent('video.config', 'video-tcp', 'in', { bytes: codecData.length, codec: screenCodec, ...videoDimensions })
     })
     screen.on('frame', (raw: Buffer): void => {
       session.lastPeerReadNs=process.hrtime.bigint()
@@ -1386,9 +1448,10 @@ export class CpStack extends EventEmitter {
           if (this._clusterWantActive) this._activateClusterStream(session)
         }
       }
+      const h264 = !isCluster && screenCodec === 'h264' ? inspectH264AccessUnit(raw, videoLengthSize) : undefined
       this.emit(frameEvent, raw)
-      if (!isCluster) this._benchEvent('video.frame', 'video-tcp', 'in', { bytes: raw.length })
-      if (!isCluster) { const nalType=idrNalType(raw,screenCodec);if(nalType!==null)this._benchEvent('video.keyframe.idr','video-tcp','in',{nalType,bytes:raw.length}) }
+      if (!isCluster) this._benchEvent('video.frame', 'video-tcp', 'in', { bytes: raw.length, ...videoDimensions, ...(h264 ?? {}), timestampMs: Number(process.hrtime.bigint() / 1_000_000n) })
+      if (!isCluster && h264?.isIdr) this._benchEvent('video.keyframe.idr','video-tcp','in',{nalType:5,bytes:raw.length,...videoDimensions,...h264})
     })
     screen.on('connected',()=>this.emit('protocol-state','视频TCP通道已连接',''))
     if (resumedAfterHostTake) screen.on('connected', () => this.emit('test-bench-event', { code: 'mbux-video-tcp-connected' }))
@@ -1426,6 +1489,20 @@ export class CpStack extends EventEmitter {
     for(const session of this._sessionSock.keys())session.screen?.setPaused(paused)
   }
 
+  /** Select an advertised main-screen viewArea for subsequent HID coordinate mapping. */
+  setMainViewArea(index: number): boolean {
+    const display = this.cfg.vehicleProfile?.displays.find(item => item.role === 'main')
+    if (!display?.viewAreas?.length || !Number.isInteger(index) || index < 0 || index >= display.viewAreas.length) return false
+    this._mainViewAreaIndex = index
+    this._benchEvent('viewArea.changed', 'rtsp-control', 'out', {
+      displayId: display.id,
+      index,
+      width: display.widthPixels - display.viewAreas[index].left - display.viewAreas[index].right,
+      height: display.heightPixels - display.viewAreas[index].top - display.viewAreas[index].bottom
+    })
+    return true
+  }
+
   forceMainKeyframe(): void {
     const s = this._active
     if (!s || !s.mainStreamReady) {
@@ -1433,6 +1510,7 @@ export class CpStack extends EventEmitter {
       return
     }
     console.log('[cpStack] forceKeyFrame -> main')
+    this._benchEvent('video.keyframe.requested', 'touch-hid', 'out', { stream: 'main' })
     this._sendEventCommand(s, encodeBplist({ type: 'forceKeyFrame', params: { uuid: MAIN_UUID } }))
   }
 

@@ -1,0 +1,19 @@
+{
+  "schema": "winplay-vehicle-profile/v1",
+  "id": "bmw-idrive-shape-template",
+  "label": "BMW iDrive 超宽 + 仪表盘模板（合成数据）",
+  "evidence": { "status": "synthetic-template", "notes": "布局和设备组合是合成测试数据，不代表任何具体 BMW 车款的实车 /info。" },
+  "capabilitySet": "carplay-standard",
+  "deviceIdentity": { "name": "BMW Fixture", "model": "BMW-Synthetic", "manufacturer": "BMW", "sourceVersion": "synthetic-1.0", "accessoryVersion": "fixture" },
+  "displays": [
+    { "id": "main", "role": "main", "streamType": 110, "widthPixels": 2560, "heightPixels": 720, "widthPhysicalMm": 600, "heightPhysicalMm": 169, "fps": 60, "primaryInputDevice": 3, "featureFlags": 2, "viewAreas": [{ "top": 32, "bottom": 0, "left": 180, "right": 180 }], "initialViewArea": 0, "safeArea": { "top": 32, "bottom": 0, "left": 180, "right": 180 } },
+    { "id": "cluster", "role": "cluster", "streamType": 111, "widthPixels": 800, "heightPixels": 480, "widthPhysicalMm": 210, "heightPhysicalMm": 126, "fps": 30, "primaryInputDevice": 3, "featureFlags": 2, "viewAreas": [{ "top": 0, "bottom": 0, "left": 0, "right": 0 }], "initialUrl": "carplay://cluster" }
+  ],
+  "inputDevices": [
+    { "uuid": "2a2a2a2b", "name": "BMW Rotary", "displayId": "main", "kind": "rotary" },
+    { "uuid": "2a2a2a2c", "name": "BMW Media", "displayId": "main", "kind": "media" },
+    { "uuid": "2a2a2a2d", "name": "BMW Steering Wheel", "displayId": "main", "kind": "telephony" }
+  ],
+  "audio": { "enabled": true, "sampleRate": 48000, "formatPreset": "standard-48k", "streamLabels": ["MainAudio", "AltAudio", "Entertainment"] },
+  "behavior": { "mainDisplayAutoSelection": true }
+}

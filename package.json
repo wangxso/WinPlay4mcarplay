@@ -16,8 +16,10 @@
     "bench:mbux": "npm run build:engine && electron . --winplay-bench=mbux-main-screen --winplay-bench-start",
     "bench:scenario": "npm run build:engine && node scripts/winplay-bench.cjs",
     "bench:scenario:list": "node scripts/winplay-bench.cjs --list",
+    "bench:fixtures": "npm run build:engine && node scripts/winplay-vehicle-bench.cjs --headless --suite --strict",
+    "bench:vehicle": "npm run build:engine && node scripts/winplay-vehicle-bench.cjs --headless --profile",
     "bench:chery:check": "node scripts/verify-chery-session.cjs",
-    "test:bench": "node --test tests/compatibility-bench.test.cjs tests/mbux-handoff.test.cjs tests/video-layout.test.cjs tests/test-bench-launch.test.cjs tests/chery-session-report.test.cjs tests/scenario-bench.test.cjs",
+    "test:bench": "node --test tests/compatibility-bench.test.cjs tests/mbux-handoff.test.cjs tests/video-layout.test.cjs tests/test-bench-launch.test.cjs tests/chery-session-report.test.cjs tests/scenario-bench.test.cjs tests/vehicle-conformance.test.cjs",
     "test": "node --test tests/*.test.cjs",
     "dist": "npm run build && electron-builder --win nsis --x64",
     "postdist": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/export-installer.ps1"
@@ -51,6 +53,7 @@
     "asarUnpack": [
       "src/wired/**",
       "build/engine/**",
+      "vehicle-profiles/**",
       "node_modules/**"
     ],
     "files": [
@@ -58,7 +61,9 @@
       "src/main.cjs",
       "src/test-bench-launch.cjs",
       "scripts/winplay-bench.cjs",
+      "scripts/winplay-vehicle-bench.cjs",
       "scenarios/**",
+      "vehicle-profiles/**",
       "src/network-selection.cjs",
       "src/network-query.cjs",
       "src/preload.cjs",

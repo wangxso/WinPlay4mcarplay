@@ -120,18 +120,18 @@
   <div class="card"><div class="now-playing"><img id="artwork" alt="专辑封面" data-i18n-alt="专辑封面" hidden><div><strong id="track-title" data-i18n="等待iPhone上报媒体信息">等待iPhone上报媒体信息</strong><p id="track-artist"></p></div></div><input id="seek" type="range" min="0" max="1" value="0" disabled><div class="row"><small id="progress">00:00 / 00:00</small><div class="actions"><button id="previous" data-i18n="上一首">上一首</button><button id="playpause" data-i18n="播放/暂停">播放/暂停</button><button id="next" data-i18n="下一首">下一首</button></div></div></div>
 </section>
 <section id="peripheral" class="page" hidden>
-  <header><h1 data-i18n="兼容性台架">兼容性台架</h1></header>
+  <header><h1 data-i18n="兼容性台架">Mock CarPlay Receiver</h1></header>
   <p class="caption" data-i18n="WinPlay兼容性台架说明">WinPlay可按公开问题模拟少量已知接收端行为。台架结果是协议级证据，不代表真实车型通过。</p>
   <h2 class="section-title" data-i18n="接收端测试方案">接收端测试方案</h2>
   <div class="card">
-    <label class="setting-row"><span data-i18n="台架方案">台架方案</span><select id="bench-profile">
-      <option value="off" data-i18n="普通WinPlay接收端">普通WinPlay接收端</option>
-      <option value="carletter-mrkkoo" data-i18n="CarLetterMRKOO方案">CarLetter / MRKOO（#223）</option>
-      <option value="vw3161-mfi" data-i18n="VW3161MFi方案">Volkswagen VW3161（#230）</option>
-      <option value="wide-2560x1200" data-i18n="宽屏几何方案">宽屏几何 2560×1200（#127 / PR #129）</option>
-      <option value="chery-149" data-i18n="奇瑞Tiggo方案">奇瑞Tiggo方案 (#149)</option>
-      <option value="mbux-main-screen">Mercedes MBUX 主屏让出 / 重进</option>
-    </select></label>
+    <label class="setting-row"><span data-i18n="台架方案">车机画像 Fixture</span><select id="bench-profile"><option value="off">读取画像列表…</option></select></label>
+    <div class="vehicle-profile-summary">
+      <div><span>主屏</span><strong id="bench-profile-display">—</strong></div>
+      <div><span>输入设备</span><strong id="bench-profile-input">—</strong></div>
+      <div><span>音频能力</span><strong id="bench-profile-audio">—</strong></div>
+      <div><span>数据来源</span><strong id="bench-profile-evidence">—</strong></div>
+      <p id="bench-profile-notes" class="caption"></p>
+    </div>
     <p id="bench-description" class="caption"></p>
     <div id="bench-chery-geometry" class="bench-geometry" hidden>
       <div><span data-i18n="CarWith源画布">CarWith源画布</span><strong>1920&times;720</strong></div>
@@ -156,7 +156,17 @@
       <p id="bench-last-event" class="caption result" hidden></p>
       <button id="bench-reset-mfi" data-i18n="重置VW3161试验进度" hidden>重置VW3161试验进度</button>
     </div>
-    <p class="caption" data-i18n="选择方案后重新启动接收">选择方案后，点击底部“启动接收”或“应用并重新连接”使其生效。</p>
+    <label class="setting-row strict-conformance-row"><span><strong>Strict Conformance Mode</strong><small>检查 H.264、IDR、ViewArea、MainAudio 所有权、心跳和媒体时间戳；发现违规时记错误码。</small></span><input id="strict-conformance" class="switch" type="checkbox"></label>
+    <pre id="strict-conformance-report" class="strict-report" aria-live="polite">等待严格校验事件。</pre>
+    <p class="caption" data-i18n="选择方案后重新启动接收">选择画像后，点击底部“启动接收”或“应用并重新连接”使其生效。</p>
+  </div>
+  <h2 class="section-title">运行中场景注入</h2>
+  <div class="card scenario-bench-card">
+    <p class="caption">仅在实时台架会话中启用：借用主屏、切换动态 ViewArea，或模拟导航、电话和原厂音源抢占。</p>
+    <div class="actions"><button id="bench-borrow-screen" disabled>倒车借屏 3 秒并恢复</button><label class="setting-row inline-setting"><span>ViewArea</span><select id="bench-view-area" disabled></select><button id="bench-apply-view-area" disabled>应用视口</button></label></div>
+    <div class="actions"><button id="bench-audio-nav" disabled>导航叠加</button><button id="bench-audio-call" disabled>电话抢占</button><button id="bench-audio-radio" disabled>原厂收音机接管</button><button id="bench-audio-return" disabled>归还音频焦点</button></div>
+    <div class="actions bench-network-controls"><label><input id="bench-ipv6-only" type="checkbox">仅发布 IPv6 Link-Local</label><label>mDNS 延迟 <input id="bench-mdns-delay" type="number" min="0" max="30000" step="100" value="0"> ms</label><button id="bench-apply-network" disabled>应用发现条件</button><button id="bench-drop-packets" disabled>注入丢包</button><button id="bench-jitter" disabled>注入高抖动</button><button id="bench-rst" disabled>RST 断开重连</button></div>
+    <p id="bench-control-feedback" class="caption result"></p>
   </div>
   <h2 class="section-title">版本化 JSON 场景运行器</h2>
   <div class="card scenario-bench-card">
@@ -167,6 +177,7 @@
     <div id="scenario-bench-steps" class="scenario-bench-steps"></div>
     <div class="actions"><button id="scenario-bench-complete" disabled>结束并判定</button><button id="scenario-bench-stop" disabled>停止</button><button id="scenario-bench-evidence" disabled>打开证据目录</button></div>
     <div class="actions"><button id="scenario-bench-network-cancelled" disabled>标记 iPhone 入网已取消</button></div>
+    <details class="disclosure"><summary>实时 Control API</summary><p id="scenario-bench-api" class="caption">启动实时场景后显示本机 API 地址和访问令牌。</p></details>
     <pre id="scenario-bench-trace" class="scenario-bench-trace"></pre>
   </div>
   <h2 class="section-title" data-i18n="车机外设模拟">车机外设模拟</h2>

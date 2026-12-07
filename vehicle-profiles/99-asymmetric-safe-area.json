@@ -1,0 +1,12 @@
+{
+  "schema": "winplay-vehicle-profile/v1",
+  "id": "asymmetric-safe-area",
+  "label": "异形 SafeArea 裁切主屏（合成数据）",
+  "evidence": { "status": "synthetic-template", "notes": "用于方向盘遮挡、摄像头开孔或状态栏造成的非对称安全区回归。" },
+  "capabilitySet": "carplay-standard",
+  "deviceIdentity": { "name": "Safe Area Fixture", "model": "SafeArea-Synthetic", "manufacturer": "Fixture", "sourceVersion": "synthetic-1.0" },
+  "displays": [{ "id": "main", "role": "main", "streamType": 110, "widthPixels": 1920, "heightPixels": 720, "widthPhysicalMm": 500, "heightPhysicalMm": 188, "fps": 60, "primaryInputDevice": 1, "featureFlags": 8, "viewAreas": [{ "top": 24, "bottom": 0, "left": 24, "right": 96 }, { "top": 24, "bottom": 0, "left": 40, "right": 128 }], "initialViewArea": 0, "safeArea": { "top": 40, "bottom": 8, "left": 52, "right": 168 }, "safeAreaDrawOutside": false }],
+  "inputDevices": [{ "uuid": "2a2a2a2a", "name": "Safe Area Multitouch", "displayId": "main", "kind": "multitouch", "maxContacts": 5 }],
+  "audio": { "enabled": true, "sampleRate": 48000, "formatPreset": "standard-48k", "streamLabels": ["MainAudio", "AltAudio", "Entertainment"] },
+  "behavior": { "mainDisplayAutoSelection": true }
+}

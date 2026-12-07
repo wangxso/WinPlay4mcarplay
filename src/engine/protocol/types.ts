@@ -1,4 +1,5 @@
 import type { MfiSigner } from './mfiSigner'
+import type { VehicleProfile } from '../vehicleProfiles'
 
 export interface CpDisplayInsets {
   top: number
@@ -17,8 +18,12 @@ export interface CpDisplayConfig {
   fps?: number
   /** Primary input device kind (e.g. touchscreen). */
   primaryInputDevice?: number
+  featureFlags?: number
   /** Drawable region inset from the display edges (CarPlay viewArea). */
   viewArea?: CpDisplayInsets
+  /** Alternate drawable regions advertised by a profile for run-time switching. */
+  viewAreas?: CpDisplayInsets[]
+  initialViewArea?: number
   /** Region safe from occlusion inset from the display edges (CarPlay safeArea). */
   safeArea?: CpDisplayInsets
   /** Main display only: allow the phone to draw UI outside the safe area. */
@@ -70,6 +75,9 @@ export interface CpStackConfig {
   main: CpDisplayConfig
   /** Instrument-cluster screen (classic CarPlay second stream), if enabled. */
   cluster?: CpDisplayConfig
+  /** Complete capability source for profile-driven /info and HID report generation. */
+  vehicleProfile?: VehicleProfile
+  strictConformance?: boolean
   /** TCP control port (Bonjour-advertised). */
   port: number
   /** Entertainment (type 102) AAC-LC sample rate, from the samplingFrequency setting. */

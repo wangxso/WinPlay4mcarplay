@@ -1,0 +1,15 @@
+{
+  "schema": "winplay-vehicle-profile/v1",
+  "id": "steering-wheel-buttons",
+  "label": "方向盘 Consumer + Telephony 按键（合成数据）",
+  "evidence": { "status": "synthetic-template", "notes": "用于 Consumer Control 与 Telephony Usage Page descriptor、短按/长按事件回归。" },
+  "capabilitySet": "carplay-standard",
+  "deviceIdentity": { "name": "Steering Wheel Fixture", "model": "Buttons-Synthetic", "manufacturer": "Fixture", "sourceVersion": "synthetic-1.0" },
+  "displays": [{ "id": "main", "role": "main", "streamType": 110, "widthPixels": 1920, "heightPixels": 1080, "fps": 60, "primaryInputDevice": 3, "featureFlags": 2, "viewAreas": [{ "top": 0, "bottom": 0, "left": 0, "right": 0 }] }],
+  "inputDevices": [
+    { "uuid": "2a2a2a2c", "name": "Steering Wheel Consumer Controls", "displayId": "main", "kind": "media" },
+    { "uuid": "2a2a2a2d", "name": "Steering Wheel Telephony Keys", "displayId": "main", "kind": "telephony" }
+  ],
+  "audio": { "enabled": true, "sampleRate": 48000, "formatPreset": "standard-48k", "streamLabels": ["MainAudio", "AltAudio", "Entertainment"] },
+  "behavior": { "keyDurationsMs": [80, 800], "focusForwarding": true }
+}

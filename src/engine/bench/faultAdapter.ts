@@ -27,6 +27,7 @@ type Rule = {
   action: BenchAction
   generation: number
   remaining: number
+  applied: number
   held: Array<{ context: BenchPacketContext; payload: Buffer; forward: (payload: Buffer) => void | Promise<void> }>
 }
 
@@ -43,9 +44,9 @@ export class FaultAdapter {
   async install(actionId: string, action: BenchAction, generation: number): Promise<void> {
     const targetGeneration = action.generation === 'next' ? generation + 1 : action.generation === 'current' || action.generation === undefined ? generation : action.generation
     const attributes = { actionId, action: action.type, generation: targetGeneration }
-    if (['delay', 'drop', 'hold', 'repeat', 'suppressAck'].includes(action.type)) {
-      const count = action.type === 'drop' || action.type === 'suppressAck' ? action.count : action.type === 'repeat' ? 1 : Number.MAX_SAFE_INTEGER
-      const rule: Rule = { actionId, action, generation: targetGeneration, remaining: count, held: [] }
+    if (['delay', 'jitter', 'drop', 'hold', 'repeat', 'suppressAck'].includes(action.type)) {
+      const count = action.type === 'drop' || action.type === 'suppressAck' ? action.count : action.type === 'jitter' ? action.count ?? Number.MAX_SAFE_INTEGER : action.type === 'repeat' ? 1 : Number.MAX_SAFE_INTEGER
+      const rule: Rule = { actionId, action, generation: targetGeneration, remaining: count, applied: 0, held: [] }
       this.rules.push(rule)
       if (action.type === 'hold') this.heldResources.set(`${targetGeneration}:${action.resource}`, action.resource)
     } else if (action.type === 'close') {
@@ -70,6 +71,13 @@ export class FaultAdapter {
       const action = rule.action
       if (action.type === 'delay') {
         await new Promise(resolve => setTimeout(resolve, action.ms))
+        if(this.closedTransports.has(`${context.generation}:${context.transport}`))return false
+        continue
+      }
+      if (action.type === 'jitter') {
+        if (rule.remaining <= 0) continue
+        rule.remaining--
+        await new Promise(resolve => setTimeout(resolve, this.jitterDelay(rule)))
         if(this.closedTransports.has(`${context.generation}:${context.transport}`))return false
         continue
       }
@@ -103,6 +111,7 @@ export class FaultAdapter {
       if (rule.generation !== context.generation || !matches(rule.action, context)) continue
       const action = rule.action
       if (action.type === 'delay') { delayMs += action.ms; continue }
+      if (action.type === 'jitter') { if(rule.remaining>0){rule.remaining--;delayMs+=this.jitterDelay(rule)};continue }
       if (action.type === 'hold') {
         const releaseForward = async (data: Buffer) => {
           if (delayMs) await new Promise<void>(resolve => clock.schedule(delayMs, resolve))
@@ -171,6 +180,13 @@ export class FaultAdapter {
     if(notifyAction&&this.hooks.releaseAction)await this.hooks.releaseAction(rule.actionId,resource,generation)
     else if(notifyAction&&this.hooks.release)await this.hooks.release(resource,generation)
     this.hooks.event?.('fault.released',generation,{actionId:rule.actionId,resource,generation})
+  }
+
+  private jitterDelay(rule:Rule):number {
+    const action=rule.action
+    if(action.type!=='jitter')return 0
+    const digest=createHash('sha256').update(rule.actionId).update(':').update(String(rule.applied++)).digest()
+    return action.minMs+(digest.readUInt32BE(0)%(action.maxMs-action.minMs+1))
   }
 }
 

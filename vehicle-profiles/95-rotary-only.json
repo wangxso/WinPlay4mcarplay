@@ -1,0 +1,12 @@
+{
+  "schema": "winplay-vehicle-profile/v1",
+  "id": "rotary-only",
+  "label": "纯旋钮 + D-Pad（合成数据）",
+  "evidence": { "status": "synthetic-template", "notes": "用于无触屏主输入、旋钮方向与焦点转发回归。" },
+  "capabilitySet": "carplay-standard",
+  "deviceIdentity": { "name": "Rotary Fixture", "model": "Rotary-Synthetic", "manufacturer": "Fixture", "sourceVersion": "synthetic-1.0" },
+  "displays": [{ "id": "main", "role": "main", "streamType": 110, "widthPixels": 1920, "heightPixels": 1080, "fps": 60, "primaryInputDevice": 3, "featureFlags": 2, "viewAreas": [{ "top": 0, "bottom": 0, "left": 0, "right": 0 }] }],
+  "inputDevices": [{ "uuid": "2a2a2a2b", "name": "Rotary + D-Pad", "displayId": "main", "kind": "rotary" }],
+  "audio": { "enabled": true, "sampleRate": 48000, "formatPreset": "standard-48k", "streamLabels": ["MainAudio", "Entertainment"] },
+  "behavior": { "focusNavigation": true }
+}

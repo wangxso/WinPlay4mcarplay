@@ -2,8 +2,8 @@
 const $=id=>document.getElementById(id);
 let config,running=false,toastTimer,artUrl='',playing={},locale='zh-CN',updateState={},displayItems=[],displayLoading=true,displayRequest=0,displaySaveRequest=0,resolutionChoice,networkRequest=0,networkReadRequest=0,networkReadBusy=false,mediaFormat,displayError='',displayDraft,lastReceiverStatus='';
 const logs=[],pendingSaves=new Set(),networkEdits=new Map();
-let networkInfo=null,networkBusy=false,benchLastResult='',benchVideoObservation=null,benchEvents=[];
-let scenarioBenchScenario=null,scenarioBenchEvents=[],scenarioBenchStatus={};
+let networkInfo=null,networkBusy=false,benchLastResult='',benchVideoObservation=null,benchEvents=[],vehicleProfiles=[];
+let scenarioBenchScenario=null,scenarioBenchEvents=[],scenarioBenchStatus={},scenarioBenchLive=false,scenarioBenchControlApi=null;
 const t=source=>WinPlayI18n.translate(source,config?.language||'system',locale);
 function formatText(source,values={}){return t(source).replace(/\{(\w+)\}/g,(_,key)=>String(values[key]??''))}
 function resultDetail(source){return source.split('；').map(t).join(WinPlayI18n.resolveLanguage(config?.language||'system',locale)==='en'?'; ':'；')}
@@ -181,9 +181,26 @@ function renderUpdates(){
 }
 function renderMediaFormat(){if(!mediaFormat)return;const o=mediaFormat;literal('actual-media-format',(o.codec==='pcm'?'PCM/16-bit':o.codec==='aac-lc'?'AAC-LC':o.codec.toUpperCase())+' · '+o.clockRate/1000+'kHz · '+formatText('{channels}声道',{channels:o.channels}))}
 function result(id,source,detail=''){text(id,source);const node=$(id);node._resultDetail=detail;if(detail)node.textContent+='\n'+resultDetail(detail);node.hidden=!source&&!detail}
+function renderStrictConformance(summary,reportPath=''){
+  if(!summary){text('strict-conformance-report','等待严格校验事件。');return}
+  const violations=summary.strictViolations||[];
+  const observed=summary.observed||{},video=observed.videoConfigs?.at(-1),audioStreams=observed.audioStreams||[],area=observed.activeViewArea;
+  const negotiated=[];
+  if(video)negotiated.push(`video ${video.codec} ${video.width??'?'}x${video.height??'?'}`);
+  for(const audio of audioStreams)negotiated.push(`${audio.stream} ${audio.codec} ${audio.sampleRate}Hz/${audio.channels}ch`);
+  if(area)negotiated.push(`ViewArea ${area.index}: ${area.width}x${area.height}`);
+  const drift=summary.metrics?.maxAudioClockDriftMs;
+  const recovery=summary.metrics?.screenRecoveryFirstFrameMs;
+  const decodedRecovery=summary.metrics?.screenRecoveryDecodedFrameMs,recoveryImage=summary.metrics?.screenRecoveryImage;
+  const lines=[`${summary.passed?'通过':'违规'} · ${summary.profileId} · ${summary.evidenceStatus}`,`首帧 ${summary.metrics?.firstFrameMs??'—'} ms · 握手 ${summary.metrics?.handshakeMs??'—'} ms · IDR ${summary.metrics?.forceKeyFrameResponseMs?.join(', ')||'—'} ms`,`触控回环 ${summary.metrics?.touchRoundTripMs?.join(', ')||'—'} ms · /feedback 抖动 ${summary.metrics?.feedbackJitterMs?.join(', ')||'—'} ms`,...violations.map(item=>`${item.code}: ${item.message}${item.actual!==undefined?` (actual ${item.actual}, expected ${item.expected})`:''}`)];
+  lines.splice(3,0,`Screen recovery first frame: ${recovery===undefined?'waiting':`${recovery} ms`} raw · ${decodedRecovery===undefined?'decoded waiting':`decoded ${decodedRecovery} ms`}`,`Screen image: ${recoveryImage?`${recoveryImage.nonBlack?'non-black':'black'} ${recoveryImage.nonBlackPixels}/${recoveryImage.sampledPixels} samples (${recoveryImage.source})`:'waiting'}`,`Negotiated: ${negotiated.join(' · ')||'waiting for stream setup'}`,`Audio clock drift: ${drift===undefined?'waiting':`${drift} ms`} · A/V offset ${summary.metrics?.maxAvSyncOffsetMs??'waiting'} ms`);
+  if(reportPath)lines.push(`报告：${reportPath}`);
+  literal('strict-conformance-report',lines.join('\n'));
+}
 function renderBench(){
   if(!config||!$('bench-profile'))return;
   const profile=config.testBenchProfile||'off';$('bench-profile').value=profile;
+  renderVehicleProfile(profile);
   $('bench-carletter-options').hidden=profile!=='carletter-mrkkoo';$('bench-reset-mfi').hidden=profile!=='vw3161-mfi';$('bench-chery-geometry').hidden=profile!=='chery-149';$('bench-mbux-controls').hidden=profile!=='mbux-main-screen';
   $('bench-crash-iaplink').checked=config.testBenchCrashIapLink!==false;$('bench-crash-tunnel').checked=config.testBenchCrashTunnel130!==false;
   $('bench-mbux-strict').checked=config.testBenchStrictMbux!==false;$('bench-mbux-take').disabled=!running;$('bench-mbux-request').disabled=!running;
@@ -222,13 +239,39 @@ function renderBench(){
   text('bench-mbux-progress',benchEvents.length?benchEvents.slice(-8).map(event=>event.message||event.code).join('\n'):'等待连接与台架事件；首次画面正常后，点“模拟主页键 / 收回主屏”。');$('bench-mbux-progress').hidden=profile!=='mbux-main-screen';
   text('bench-chery-observed',benchVideoObservation?'\u5b9e\u9645\u6536\u5230\u7684 AirPlay \u89c6\u9891\uff1a{width}\u00d7{height}':'\u7b49\u5f85\u89e3\u7801\u89c6\u9891\uff1b\u6536\u5230\u540e\u663e\u793a\u5b9e\u9645 AirPlay \u5c3a\u5bf8\u3002',benchVideoObservation||{});
 }
+function renderVehicleProfile(profileId){
+  const profile=vehicleProfiles.find(item=>item.id===profileId)||vehicleProfiles.find(item=>item.id==='off');
+  if(!profile)return;
+  const main=profile.displays.find(display=>display.role==='main')||profile.displays[0];
+  literal('bench-profile-display',`${main.width}×${main.height} @ ${main.fps}fps${main.dpi?` · ${main.dpi} DPI`:''}${main.viewAreas?.length?` · ${main.viewAreas.length} 个 ViewArea`:''}`);
+  literal('bench-profile-input',profile.inputs.join(' · ')||'无');
+  literal('bench-profile-audio',profile.audio.join(' · ')||'无');
+  const evidenceLabel=profile.evidenceStatus==='synthetic-template'?'合成模板':profile.evidenceStatus==='captured'?'实车采集':'项目回归画像';
+  literal('bench-profile-evidence',profile.reference?`${evidenceLabel} · ${profile.reference}`:evidenceLabel);
+  text('bench-profile-notes',profile.notes||'');
+  const areas=$('bench-view-area');areas.replaceChildren();
+  for(const [index,area] of (main.viewAreas||[]).entries())areas.add(new Option(`ViewArea ${index+1} · ${main.width-area.left-area.right}×${main.height-area.top-area.bottom} (${area.left},${area.top})`,String(index)));
+  areas.disabled=!scenarioBenchLive||scenarioBenchStatus.state!=='running'||areas.options.length<2;
+  $('bench-apply-view-area').disabled=areas.disabled;
+  for(const id of ['bench-borrow-screen','bench-audio-nav','bench-audio-call','bench-audio-radio','bench-audio-return'])$(id).disabled=!scenarioBenchLive||scenarioBenchStatus.state!=='running';
+  $('strict-conformance').checked=config?.strictConformance===true;
+}
+async function loadVehicleProfiles(){
+  const reply=await call('bench-list-profiles');if(!reply.ok)return;
+  vehicleProfiles=reply.profiles||[];const select=$('bench-profile');select.replaceChildren();
+  for(const profile of vehicleProfiles){const main=profile.displays.find(item=>item.role==='main')||profile.displays[0];const evidence=profile.evidenceStatus==='synthetic-template'?'合成模板':'回归';select.add(new Option(`${profile.label} · ${main.width}×${main.height} · ${evidence}`,profile.id))}
+  if(!vehicleProfiles.some(profile=>profile.id===config?.testBenchProfile))config.testBenchProfile='off';
+  renderBench();
+}
 function renderScenarioBench(statusValue){
   const node=$('scenario-bench-id');if(!node)return;
   text('scenario-bench-id',scenarioBenchScenario?.id||'尚未加载场景');
-  if(statusValue)scenarioBenchStatus=statusValue;const status=scenarioBenchStatus;$('scenario-bench-status').textContent=status.state||'空闲';
+  if(statusValue){scenarioBenchStatus=statusValue;if(Object.hasOwn(statusValue,'live'))scenarioBenchLive=statusValue.live===true}const status=scenarioBenchStatus;$('scenario-bench-status').textContent=status.state||'空闲';
   $('scenario-bench-complete').disabled=status.state!=='running';$('scenario-bench-stop').disabled=status.state!=='running';$('scenario-bench-evidence').disabled=!status.runId;
   $('scenario-bench-replay').disabled=!scenarioBenchScenario?.hasReplay||status.state==='running';$('scenario-bench-live').disabled=!scenarioBenchScenario||status.state==='running';
   $('scenario-bench-network-cancelled').disabled=status.state!=='running';
+  for(const id of ['bench-borrow-screen','bench-apply-view-area','bench-audio-nav','bench-audio-call','bench-audio-radio','bench-audio-return','bench-apply-network','bench-drop-packets','bench-jitter','bench-rst'])$(id).disabled=!scenarioBenchLive||status.state!=='running';
+  if(scenarioBenchControlApi)literal('scenario-bench-api',`${scenarioBenchControlApi.url}\nBearer ${scenarioBenchControlApi.token}`);else text('scenario-bench-api','启动实时场景后显示本机 API 地址和访问令牌。');
   const steps=$('scenario-bench-steps');steps.replaceChildren();
   for(const step of scenarioBenchScenario?.steps||[]){
     const row=document.createElement('div');row.className='scenario-bench-step';const info=document.createElement('div');const name=document.createElement('strong');name.textContent=step.id;const detail=document.createElement('small');detail.textContent=step.manual?'手动触发':`等待阶段：${step.when}`;info.append(name,detail);row.append(info);
@@ -237,6 +280,7 @@ function renderScenarioBench(statusValue){
   const trace=$('scenario-bench-trace');trace.textContent=scenarioBenchEvents.slice(-80).map(event=>`${String(event.sequence??'').padStart(4,'0')}  +${event.atMs??0}ms  gen=${event.generation??0}  ${event.name}${event.result?` [${event.result}]`:''}`).join('\n');trace.scrollTop=trace.scrollHeight;
 }
 async function loadScenarioChoices(){const reply=await call('bench-list-scenarios');if(!reply.ok)return;const select=$('scenario-bench-select');select.replaceChildren(new Option('选择场景',''));for(const item of reply.scenarios||[])select.add(new Option(item.label,item.id))}
+async function runBenchControl(action){const reply=await call('bench-control',action);if(reply.ok){text('bench-control-feedback',reply.message||'控制命令已发送');if(reply.event)scenarioBenchEvents.push(reply.event);const state=await call('bench-status');if(state.ok){scenarioBenchScenario=state.scenario;renderScenarioBench(state.status)}}else text('bench-control-feedback',reply.error||'控制命令失败')}
 async function loadScenario(op,arg){const reply=await call(op,arg);if(reply.ok){scenarioBenchScenario=reply.scenario;scenarioBenchEvents=[];renderScenarioBench({state:'idle'});await loadScenarioChoices();$('scenario-bench-select').value=reply.scenario.id}}
 async function configureBench(){
   const reply=await call('configure-test-bench',{profile:$('bench-profile').value,crashIapLink:$('bench-crash-iaplink').checked,crashTunnel130:$('bench-crash-tunnel').checked,strictMbux:$('bench-mbux-strict').checked});
@@ -260,6 +304,8 @@ winplay.on(message=>{
   if(message.type==='bench-event'){benchLastResult=message.message||'台架事件已记录';if(message.profile==='mbux-main-screen')benchEvents.push({...message.event,message:message.message});renderBench()}
   if(message.type==='scenario-bench-event'){scenarioBenchEvents.push(message.event);if(scenarioBenchEvents.length>1000)scenarioBenchEvents.splice(0,scenarioBenchEvents.length-1000);renderScenarioBench();if(['step.completed','step.failed','run.timeout','run.stopped'].includes(message.event?.name))call('bench-status').then(reply=>{if(reply.ok){scenarioBenchScenario=reply.scenario;renderScenarioBench(reply.status)}})}
   if(message.type==='scenario-bench-error'){toast(message.error||'实时台架接收端启动失败');call('bench-status').then(reply=>{if(reply.ok){scenarioBenchScenario=reply.scenario;renderScenarioBench(reply.status)}})}
+  if(message.type==='strict-conformance-event')renderStrictConformance(message.summary);
+  if(message.type==='strict-report'){renderStrictConformance(message.report,message.path);toast(message.report?.passed?'Strict Conformance 通过':'Strict Conformance 发现违规')}
   if(message.type==='connected'){$('lan-guide').hidden=true;lastReceiverStatus='正在接收CarPlay视频';text('status',lastReceiverStatus);text('status-detail','');text('side-status','已收到视频')}
   if(message.type==='stopped'){
     $('lan-guide').hidden=true;
@@ -273,7 +319,7 @@ winplay.on(message=>{
 });
 (async()=>{
   const r=await call('state');if(!r.ok)return;config=r.settings;config.language=config.language||'system';locale=r.locale||navigator.language;resolutionChoice=config.resolutionMode;updateState=r.updates||{};theme(r.dark);state(r.running);$('show-video').disabled=!(r.running&&r.stats?.decodedWidth);$('version').textContent=$('about-version').textContent=r.version;literal('architecture',r.architecture||'x64');
-  await loadScenarioChoices();const scenarioState=await call('bench-status');if(scenarioState.ok){scenarioBenchScenario=scenarioState.scenario;scenarioBenchStatus=scenarioState.status||{};renderScenarioBench()}
+  await loadScenarioChoices();await loadVehicleProfiles();const scenarioState=await call('bench-status');if(scenarioState.ok){scenarioBenchScenario=scenarioState.scenario;scenarioBenchStatus=scenarioState.status||{};renderScenarioBench()}
   connectionFields();renderWired(r.wired);benchVideoObservation=r.settings.testBenchProfile==='chery-149'&&r.stats?.decodedWidth?{width:r.stats.decodedWidth,height:r.stats.decodedHeight}:null;benchLastResult=[...(r.diagnostics||[])].reverse().find(item=>String(item.status||'').startsWith('兼容性台架：'))?.status||'';renderBench();
   const changeConnectionType=async mode=>{
     if(mode===config.connectionType)return;
@@ -305,15 +351,26 @@ winplay.on(message=>{
   $('start').onclick=async()=>{const active=running;$('start').disabled=true;try{const saved=await Promise.all([...pendingSaves]);if(displayError){showPage('display');result('display-error',displayError);return}if(saved.some(value=>!value.ok&&value.code!=='display-save-superseded'))return;await window.winplayAudio.prepare(config);await call(active?'restart':'start')}finally{$('start').disabled=false}};$('stop').onclick=()=>call('stop');$('show-video').onclick=()=>call('show-video');
   $('audioEnabled').checked=config.audioEnabled!==false;$('audioEnabled').onchange=()=>save('audioEnabled',$('audioEnabled').checked);$('open-auth').onclick=()=>call('open-auth');$('open-log').onclick=()=>call('open-log');bindPeripherals();
   $('bench-profile').onchange=configureBench;$('bench-crash-iaplink').onchange=configureBench;$('bench-crash-tunnel').onchange=configureBench;$('bench-mbux-strict').onchange=configureBench;
+  $('strict-conformance').onchange=async()=>{const saved=await save('strictConformance',$('strict-conformance').checked);if(!saved.ok)text('bench-control-feedback',saved.error||'Strict Mode 设置未保存')};
+  $('bench-borrow-screen').onclick=()=>runBenchControl({action:'borrow-screen',durationMs:3000});
+  $('bench-apply-view-area').onclick=()=>runBenchControl({action:'viewArea',index:Number($('bench-view-area').value)});
+  $('bench-audio-nav').onclick=()=>runBenchControl({action:'audio-focus',owner:'phone',stream:'navigation'});
+  $('bench-audio-call').onclick=()=>runBenchControl({action:'audio-focus',owner:'phone',stream:'phone'});
+  $('bench-audio-radio').onclick=()=>runBenchControl({action:'audio-focus',owner:'receiver',stream:'radio'});
+  $('bench-audio-return').onclick=()=>runBenchControl({action:'audio-focus',owner:'phone',stream:'media'});
+  $('bench-apply-network').onclick=()=>runBenchControl({action:'network-condition',ipv6LinkLocalOnly:$('bench-ipv6-only').checked,mdnsDelayMs:Number($('bench-mdns-delay').value)});
+  $('bench-drop-packets').onclick=()=>runBenchControl({action:'fault',fault:{type:'drop',transport:'rtsp-control',direction:'in',count:4}});
+  $('bench-jitter').onclick=()=>runBenchControl({action:'fault',fault:{type:'jitter',transport:'video-tcp',direction:'in',minMs:20,maxMs:180,count:120}});
+  $('bench-rst').onclick=()=>runBenchControl({action:'fault',fault:{type:'close',transport:'rtsp-control',mode:'rst'}});
   $('bench-mbux-take').onclick=()=>winplay.input({command:'mbux-take-main-screen'});$('bench-mbux-request').onclick=()=>winplay.input({command:'mbux-request-ui',strict:$('bench-mbux-strict').checked});
   $('bench-reset-mfi').onclick=async()=>{const reply=await call('reset-test-bench');if(reply.ok){config={...config,...reply.settings};benchLastResult='';renderBench()}};
   $('scenario-bench-load').onclick=()=>loadScenario('bench-load-builtin',{id:$('scenario-bench-select').value});
   $('scenario-bench-file').onclick=()=>loadScenario('bench-load-file');
-  $('scenario-bench-replay').onclick=async()=>{scenarioBenchEvents=[];const reply=await call('bench-start-replay');if(reply.ok)renderScenarioBench(reply.status)};
-  $('scenario-bench-live').onclick=async()=>{scenarioBenchEvents=[];const reply=await call('bench-start-live');if(reply.ok)renderScenarioBench(reply.status)};
+  $('scenario-bench-replay').onclick=async()=>{scenarioBenchEvents=[];scenarioBenchLive=false;scenarioBenchControlApi=null;const reply=await call('bench-start-replay');if(reply.ok)renderScenarioBench(reply.status)};
+  $('scenario-bench-live').onclick=async()=>{scenarioBenchEvents=[];const reply=await call('bench-start-live');if(reply.ok){scenarioBenchLive=true;scenarioBenchControlApi=reply.controlApi||null;renderScenarioBench({...reply.status,live:true})}};
   $('scenario-bench-network-cancelled').onclick=async()=>{const reply=await call('bench-mark-network-cancelled');if(reply.ok)renderScenarioBench(reply.status)};
-  $('scenario-bench-complete').onclick=async()=>{const reply=await call('bench-complete');if(reply.ok){renderScenarioBench(reply.status);toast(reply.evidence.passed?'L2 场景通过':'L2 场景未通过')}};
-  $('scenario-bench-stop').onclick=async()=>{const reply=await call('bench-stop');if(reply.ok)renderScenarioBench(reply.status)};
+  $('scenario-bench-complete').onclick=async()=>{const reply=await call('bench-complete');if(reply.ok){scenarioBenchLive=false;scenarioBenchControlApi=null;renderScenarioBench({...reply.status,live:false});toast(reply.evidence.passed?'L2 场景通过':'L2 场景未通过')}};
+  $('scenario-bench-stop').onclick=async()=>{const reply=await call('bench-stop');if(reply.ok){scenarioBenchLive=false;scenarioBenchControlApi=null;renderScenarioBench({...reply.status,live:false})}};
   $('scenario-bench-evidence').onclick=()=>call('bench-open-evidence');
   $('autoReconnect').checked=config.autoReconnect===true;$('autoReconnect').onchange=()=>save('autoReconnect',$('autoReconnect').checked);
   $('refresh-status').onclick=async()=>{const value=await call('state');if(value.ok){text('auth-status',value.auth?'文件已就绪，等待iPhone验证':'缺少文件');logs.length=0;for(const item of value.diagnostics||[])logs.push(diagnosticLine(item));renderLogs();updateState=value.updates||updateState;renderUpdates()}};

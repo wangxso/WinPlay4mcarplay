@@ -1,0 +1,18 @@
+{
+  "schema": "winplay-vehicle-profile/v1",
+  "id": "mbux-main-screen",
+  "label": "Mercedes MBUX 主屏让出 / 重进",
+  "evidence": { "status": "project-regression", "reference": "MBUX main-screen handoff / requestUI regression" },
+  "capabilitySet": "carplay-standard",
+  "deviceIdentity": { "name": "WinPlay", "model": "WinPlay", "manufacturer": "Roylyl", "sourceVersion": "950.7.1", "accessoryVersion": "1.3.0" },
+  "infoIdentity": { "model": "MB_E-P-4", "manufacturer": "Mercedes-Benz", "sourceVersion": "480.7.4" },
+  "displays": [{ "id": "main", "role": "main", "streamType": 110, "widthPixels": 1280, "heightPixels": 720, "fps": 60, "primaryInputDevice": 1, "featureFlags": 10, "viewAreas": [{ "top": 0, "bottom": 0, "left": 0, "right": 0 }], "safeArea": { "top": 0, "bottom": 0, "left": 0, "right": 0 }, "safeAreaDrawOutside": true }],
+  "inputDevices": [
+    { "uuid": "2a2a2a2a", "name": "WinPlay Touchscreen", "displayId": "main", "kind": "multitouch", "maxContacts": 2 },
+    { "uuid": "2a2a2a2b", "name": "WinPlay Knob", "displayId": "main", "kind": "rotary" },
+    { "uuid": "2a2a2a2c", "name": "WinPlay Media", "displayId": "main", "kind": "media" },
+    { "uuid": "2a2a2a2d", "name": "WinPlay Telephony", "displayId": "main", "kind": "telephony" }
+  ],
+  "audio": { "enabled": true, "sampleRate": 48000, "formatPreset": "standard-48k", "streamLabels": ["MainAudio", "AltAudio", "Entertainment"], "keepAliveSendStatsAsBody": true },
+  "behavior": { "strictMbux": true }
+}

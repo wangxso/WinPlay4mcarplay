@@ -1,0 +1,12 @@
+{
+  "schema": "winplay-vehicle-profile/v1",
+  "id": "legacy-single-touch",
+  "label": "老式单点触控（合成数据）",
+  "evidence": { "status": "synthetic-template", "notes": "用于单点 HID descriptor 与边界坐标映射回归。" },
+  "capabilitySet": "carplay-standard",
+  "deviceIdentity": { "name": "Legacy Touch Fixture", "model": "Legacy-Synthetic", "manufacturer": "Fixture", "sourceVersion": "synthetic-1.0" },
+  "displays": [{ "id": "main", "role": "main", "streamType": 110, "widthPixels": 1280, "heightPixels": 720, "fps": 30, "primaryInputDevice": 1, "featureFlags": 8, "viewAreas": [{ "top": 0, "bottom": 0, "left": 0, "right": 0 }] }],
+  "inputDevices": [{ "uuid": "2a2a2a2a", "name": "Legacy Single Touch", "displayId": "main", "kind": "single-touch", "maxContacts": 1 }],
+  "audio": { "enabled": true, "sampleRate": 48000, "formatPreset": "pcm-48k", "streamLabels": ["MainAudio"] },
+  "behavior": {}
+}

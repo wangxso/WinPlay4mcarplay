@@ -3,7 +3,9 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {Duplex}=require('node:stream');
 const {createTestBenchPlan}=require('../build/engine/testBench');
+const {loadVehicleProfiles,listVehicleProfiles}=require('../build/engine/vehicleProfiles');
 const {buildInfoPlist,MAIN_UUID}=require('../build/engine/protocol/getInfo');
+const {parseHidReportDescriptor,mapNormalizedTouch}=require('../build/engine/protocol/hid');
 const {encodeBplist}=require('../build/engine/protocol/bplist');
 const {CpStack,setupEnabledFeatures}=require('../build/engine/protocol/cpStack');
 const {IapLink,Accessory,marker,packet,csm,param,fields,identification}=require('../build/engine/iap');
@@ -15,7 +17,7 @@ function infoConfig(plan){
   manufacturer:identity.manufacturer,keepAliveSendStatsAsBody:plan.keepAliveSendStatsAsBody,deviceId:'02:00:00:00:00:01',btMac:'02:00:00:00:00:02',
   hevc:false,h264:true,main:{widthPixels:display.width,heightPixels:display.height,fps:display.fps||60,widthPhysicalMm:display.widthPhysicalMm,heightPhysicalMm:display.heightPhysicalMm},port:17000,
   entertainmentSampleRate:48000,disableAudioOutput:plan.disableAudioOutput,mfi:{},oemLabel:plan.identity.manufacturer,
-  icons:[],rightHandDrive:false
+  icons:[],rightHandDrive:false,vehicleProfile:plan.vehicleProfile
  };
 }
 
@@ -80,6 +82,39 @@ test('MBUX bench changes only /info identity and enables keepAlive stats body',(
  assert.equal(info.displays.length,1);assert.equal(info.displays[0].uuid,MAIN_UUID);assert.equal(info.hidDevices.length,4);
  assert.deepEqual(info.hidDevices.map(({uuid,displayUUID,name,hidDescriptor})=>({uuid,displayUUID,name,hidDescriptor})),baseline.hidDevices.map(({uuid,displayUUID,name,hidDescriptor})=>({uuid,displayUUID,name,hidDescriptor})));
  assert.equal(createTestBenchPlan('mbux-main-screen',{strictMbux:false}).strictMbux,false);
+});
+
+test('vehicle profile JSON drives display arrays, safe areas, HID descriptors, and audio capabilities',()=>{
+ const profiles=loadVehicleProfiles();assert.ok(profiles.length>=14);
+ assert.deepEqual(listVehicleProfiles().map(item=>item.id).sort(),profiles.map(item=>item.id).sort());
+ for(const profile of profiles){
+  const plan=createTestBenchPlan(profile.id),info=buildInfoPlist(infoConfig(plan));
+  assert.equal(info.displays.length,profile.displays.length,profile.id);
+  assert.equal(info.hidDevices.length,profile.inputDevices.length,profile.id);
+  for(const device of info.hidDevices){
+   const layout=parseHidReportDescriptor(device.hidDescriptor);
+   assert.ok(layout.inputReportBytes>0,`${profile.id} ${device.name}`);
+  }
+  if(profile.audio.enabled){assert.deepEqual(info.audioFormats,profile.capabilities.audioFormats,profile.id)}
+  else {assert.equal('audioFormats' in info,false,profile.id)}
+ }
+ const portrait=buildInfoPlist(infoConfig(createTestBenchPlan('portrait-dynamic-view-area'))).displays[0];
+ assert.equal(portrait.viewAreas.length,3);assert.deepEqual([portrait.widthPixels,portrait.heightPixels],[1200,1920]);
+ const bmw=buildInfoPlist(infoConfig(createTestBenchPlan('bmw-idrive-shape-template')));
+ assert.equal(bmw.displays.length,2);assert.equal(bmw.displays[1].type,111);
+ const safe=buildInfoPlist(infoConfig(createTestBenchPlan('asymmetric-safe-area'))).displays[0];
+ assert.deepEqual([safe.viewAreas[0].safeArea.originXPixels,safe.viewAreas[0].safeArea.widthPixels],[52,1700]);
+ assert.equal(createTestBenchPlan('toyota-shape-template').vehicleProfile.evidence.status,'synthetic-template');
+ assert.equal(createTestBenchPlan('bmw-idrive-shape-template').vehicleProfile.evidence.status,'synthetic-template');
+});
+
+test('dynamic HID touch mapping clips to the selected viewArea and parses report limits',()=>{
+ const profile=createTestBenchPlan('portrait-dynamic-view-area').vehicleProfile;
+ const display=profile.displays[0],device=profile.inputDevices[0];
+ const descriptor=require('../build/engine/protocol/hid').profileHidDescriptor(device,display.widthPixels,display.heightPixels);
+ const layout=parseHidReportDescriptor(descriptor);
+ assert.equal(layout.contactCount,10);assert.equal(layout.xMaximum,1199);assert.equal(layout.yMaximum,1919);
+ assert.deepEqual(mapNormalizedTouch(1.5,-1,display,display.viewAreas[2]),{x:1167,y:160});
 });
 
 test('CarLetter reset injections only trigger after RECORD and can be selected independently',async()=>{

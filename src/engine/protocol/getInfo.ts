@@ -10,7 +10,7 @@
  */
 
 import type { PlistValue } from './bplist'
-import { knobHidDevice, mediaHidDevice, telephonyHidDevice, touchHidDevice } from './hid'
+import { knobHidDevice, mediaHidDevice, profileHidDeviceEntry, telephonyHidDevice, touchHidDevice } from './hid'
 import type { CpDisplayConfig, CpStackConfig } from './types'
 
 const STREAM_TYPE_MAIN_SCREEN = 110
@@ -155,25 +155,58 @@ function displayEntry(d: CpDisplayConfig, type: number, uuid: string): PlistValu
     heightPixels: d.heightPixels,
     widthPhysical,
     heightPhysical,
-    features: DISPLAY_FEATURE_HIGH_FIDELITY_TOUCH | DISPLAY_FEATURE_KNOBS,
+    features: d.featureFlags ?? (DISPLAY_FEATURE_HIGH_FIDELITY_TOUCH | DISPLAY_FEATURE_KNOBS),
     primaryInputDevice: d.primaryInputDevice ?? PRIMARY_INPUT_KNOBS
   }
-  const view = areaDict(d)
-  if (view) {
-    entry.viewAreas = [view]
-    entry.initialViewArea = 0
+  const areas = d.viewAreas ?? (d.viewArea ? [d.viewArea] : undefined)
+  if (areas?.length) {
+    entry.viewAreas = areas.map(area => areaDict({ ...d, viewArea: area })) as PlistValue[]
+    entry.initialViewArea = d.initialViewArea ?? 0
   }
   if (d.initialUrl) entry.initialURL = d.initialUrl
   return entry
 }
 
 export function buildInfoPlist(cfg: CpStackConfig): PlistValue {
-  const displays: PlistValue[] = [displayEntry(cfg.main, STREAM_TYPE_MAIN_SCREEN, MAIN_UUID)]
-  if (cfg.cluster) displays.push(displayEntry(cfg.cluster, STREAM_TYPE_ALT_SCREEN, ALT_UUID))
+  const profile = cfg.vehicleProfile
+  const profileDisplays = profile?.displays.map(display => ({
+    config: {
+      widthPixels: display.widthPixels,
+      heightPixels: display.heightPixels,
+      widthPhysicalMm: display.widthPhysicalMm,
+      heightPhysicalMm: display.heightPhysicalMm,
+      fps: display.fps,
+      primaryInputDevice: display.primaryInputDevice,
+      featureFlags: display.featureFlags,
+      viewAreas: profile.behavior?.omitMainViewArea === true && display.role === 'main' ? undefined : display.viewAreas,
+      initialViewArea: display.initialViewArea,
+      safeArea: display.safeArea,
+      safeAreaDrawOutside: display.safeAreaDrawOutside,
+      initialUrl: display.initialUrl
+    } as CpDisplayConfig,
+    type: display.streamType,
+    uuid: display.role === 'main' ? MAIN_UUID : ALT_UUID,
+    id: display.id
+  }))
+  const displays: PlistValue[] = profileDisplays
+    ? profileDisplays.map(item => displayEntry(item.config, item.type, item.uuid))
+    : [displayEntry(cfg.main, STREAM_TYPE_MAIN_SCREEN, MAIN_UUID)]
+  if (!profileDisplays && cfg.cluster) displays.push(displayEntry(cfg.cluster, STREAM_TYPE_ALT_SCREEN, ALT_UUID))
+  const featureBits = profile?.capabilities.features ?? CARPLAY_FEATURES
+  const audioFeatureBits = profile?.capabilities.audioFeatureFlags ?? CARPLAY_AUDIO_FEATURES
+  const hasAudioOutput = profile ? profile.audio.enabled : !cfg.disableAudioOutput
+  const featureFlags = hasAudioOutput ? featureBits : Number(BigInt(featureBits) & ~BigInt(audioFeatureBits))
+  const profileHidDevices = profile?.inputDevices.map(device => {
+    const display = profile.displays.find(item => item.id === device.displayId) ?? profile.displays.find(item => item.role === 'main')!
+    const displayUuid = device.displayId
+      ? (profile.displays.find(item => item.id === device.displayId)?.role === 'cluster' ? ALT_UUID : MAIN_UUID)
+      : undefined
+    return profileHidDeviceEntry(device, displayUuid, display.widthPixels, display.heightPixels)
+  })
 
   const info: { [k: string]: PlistValue } = {
     sourceVersion: cfg.sourceVersion,
-    features: cfg.disableAudioOutput ? CARPLAY_FEATURES_NO_AUDIO : CARPLAY_FEATURES,
+    features: featureFlags,
     statusFlags: 4,
     model: cfg.deviceModel ?? 'WinPlay',
     manufacturer: cfg.manufacturer ?? 'Roylyl',
@@ -183,16 +216,16 @@ export function buildInfoPlist(cfg: CpStackConfig): PlistValue {
     rightHandDrive: cfg.rightHandDrive,
     keepAliveLowPower: false,
     keepAliveSendStatsAsBody: cfg.keepAliveSendStatsAsBody === true,
-    modes: modes(),
-    ...(cfg.disableAudioOutput
-      ? {}
-      : {
-          audioLatencies: audioLatencies(),
-          audioFormats: audioFormats(cfg.entertainmentSampleRate)
-        }),
+    modes: (profile?.capabilities.modes as PlistValue | undefined) ?? modes(),
+    ...(hasAudioOutput
+      ? {
+          audioLatencies: profile?.capabilities.audioLatencies ?? audioLatencies(),
+          audioFormats: profile?.capabilities.audioFormats ?? audioFormats(cfg.entertainmentSampleRate)
+        }
+      : {}),
     extendedFeatures: ['vocoderInfo', 'enhancedRequestCarUI'],
     displays,
-    hidDevices: [
+    hidDevices: profileHidDevices ?? [
       touchHidDevice(cfg.main.widthPixels, cfg.main.heightPixels, MAIN_UUID),
       knobHidDevice(MAIN_UUID),
       mediaHidDevice(MAIN_UUID),

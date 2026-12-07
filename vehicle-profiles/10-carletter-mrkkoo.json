@@ -1,0 +1,17 @@
+{
+  "schema": "winplay-vehicle-profile/v1",
+  "id": "carletter-mrkkoo",
+  "label": "CarLetter / MRKOO (#223)",
+  "evidence": { "status": "project-regression", "reference": "mcarplay issue #223" },
+  "capabilitySet": "carplay-standard",
+  "deviceIdentity": { "name": "Interface TSL_9859", "model": "CarPlay", "manufacturer": "CarLetter", "sourceVersion": "475.8.2", "accessoryVersion": "1.0" },
+  "displays": [{ "id": "main", "role": "main", "streamType": 110, "widthPixels": 1200, "heightPixels": 1672, "widthPhysicalMm": 216, "heightPhysicalMm": 301, "fps": 60, "primaryInputDevice": 1, "featureFlags": 10, "viewAreas": [{ "top": 0, "bottom": 0, "left": 0, "right": 0 }] }],
+  "inputDevices": [
+    { "uuid": "2a2a2a2a", "name": "WinPlay Touchscreen", "displayId": "main", "kind": "multitouch", "maxContacts": 2 },
+    { "uuid": "2a2a2a2b", "name": "WinPlay Knob", "displayId": "main", "kind": "rotary" },
+    { "uuid": "2a2a2a2c", "name": "WinPlay Media", "displayId": "main", "kind": "media" },
+    { "uuid": "2a2a2a2d", "name": "WinPlay Telephony", "displayId": "main", "kind": "telephony" }
+  ],
+  "audio": { "enabled": false, "sampleRate": 48000, "formatPreset": "standard-48k", "streamLabels": [] },
+  "behavior": { "crashOnPostRecordIapLink": true, "crashOnTunnelType130": true, "rebootAfterRecordMs": 650 }
+}

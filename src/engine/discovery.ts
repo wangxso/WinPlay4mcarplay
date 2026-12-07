@@ -50,6 +50,9 @@ export class Discovery {
  private responseCount = 0
  private benchBlackholed = false
  private benchEndpoints = new Set<string>()
+ private baseRecords:Record[] = []
+ private ipv6LinkLocalOnly = false
+ private mdnsDelayMs = 0
  private probeDeviceId:string
  private interfaces:typeof os.networkInterfaces
  private now:() => number
@@ -69,6 +72,7 @@ export class Discovery {
    ...addresses.filter(a => a.family === 'IPv4' || a.family === 'IPv6' && linkLocal(a.address) && interfaceScope(a.address, a.scopeid))
     .map(a => ({name:host, type:a.family === 'IPv4' ? 'A' : 'AAAA', ttl:120, data:a.address.split('%')[0]}))
   ]
+  this.baseRecords = this.records
   for (const family of ['IPv4', 'IPv6']) {
    const address = addresses.find(a => a.family === family && (family !== 'IPv6' || linkLocal(a.address) && interfaceScope(a.address, a.scopeid)))
    if (!address) {
@@ -110,11 +114,13 @@ export class Discovery {
  announce() {
   if(this.closed || this.now()-this.lastAnnouncement<5000)return
   this.lastAnnouncement=this.now()
-  for(const socket of this.sockets)this.respond(socket,this.records)
+  const records=this.ipv6LinkLocalOnly
+   ? [...this.records.filter(record=>record.type!=='A'),...this.records.filter(record=>record.type==='A').map(record=>({...record,ttl:0}))]
+   : this.records
+  for(const socket of this.sockets)this.respond(socket,records)
   this.query(CONTROL_SERVICE,'PTR')
   this.resolve()
- }
- setReceiverIdentity(identity:{name?:string;model:string;sourceVersion:string}) {
+ } setReceiverIdentity(identity:{name?:string;model:string;sourceVersion:string}) {
   if(this.closed)return
   const txt=this.records.find(record=>record.type==='TXT')
   if(!txt||!Array.isArray(txt.data))return
@@ -128,6 +134,13 @@ export class Discovery {
  setProbeDeviceId(deviceId:string) {
   if(!/^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$|^[0-9a-f]{12,64}$/i.test(deviceId))throw new Error('probe device ID is invalid')
   this.probeDeviceId=deviceId
+ }
+ setBenchConditions(conditions:{ipv6LinkLocalOnly?:boolean;mdnsDelayMs?:number}) {
+  if(conditions.ipv6LinkLocalOnly!==undefined)this.ipv6LinkLocalOnly=conditions.ipv6LinkLocalOnly===true
+  if(conditions.mdnsDelayMs!==undefined){if(!Number.isInteger(conditions.mdnsDelayMs)||conditions.mdnsDelayMs<0||conditions.mdnsDelayMs>30000)throw new Error('mDNS delay must be in 0..30000 ms');this.mdnsDelayMs=conditions.mdnsDelayMs}
+  this.records=this.baseRecords
+  this.lastAnnouncement=0
+  this.announce()
  }
  closeBenchTransport(mode:string) {
   if(mode==='blackhole'){this.benchBlackholed=true;return}
@@ -157,12 +170,12 @@ export class Discovery {
  }
  private respond(socket:any, records:Record[]) {
   if (this.closed) return
-  socket.respond({answers:records}, (error:any) => {
-   if (error) this.diagnostic('publish-' + this.errorCode(error), '广播发送失败/' + this.errorCode(error))
-   else this.diagnostic('published', '接收服务广播已发送')
-  })
- }
- private query(name:string, type:string) {
+  const publish=()=>{if(this.closed)return;socket.respond({answers:records}, (error:any) => {
+   if (error) this.diagnostic('publish-' + this.errorCode(error), 'mDNS publish failed/' + this.errorCode(error))
+   else this.diagnostic('published', 'receiver service broadcast sent')
+  })}
+  if(this.mdnsDelayMs>0){let timer:NodeJS.Timeout;timer=(this.deps.setTimeout||setTimeout)(()=>{this.timers.delete(timer);publish()},this.mdnsDelayMs);this.timers.add(timer)}else publish()
+ } private query(name:string, type:string) {
   if (this.closed || !this.sockets.length) return
   const key = normalName(name) + '|' + type, now = this.now()
   if (this.queries.has(key) && now - this.queries.get(key)! < QUERY_INTERVAL) return

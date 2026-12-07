@@ -1,0 +1,27 @@
+name: Vehicle profile regression
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  headless-fixtures:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:engine
+      - run: npm run bench:fixtures -- --output vehicle-regression.json
+      - run: npm run test:bench
+      - run: npm test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vehicle-regression-report
+          path: vehicle-regression.json

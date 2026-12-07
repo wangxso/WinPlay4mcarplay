@@ -1,0 +1,12 @@
+{
+  "schema": "winplay-vehicle-profile/v1",
+  "id": "audio-pcm-only",
+  "label": "48 kHz PCM 音频（合成数据）",
+  "evidence": { "status": "synthetic-template", "notes": "用于 PCM 协商、时间戳、长时播放漂移和 Duck/Unduck 回归。" },
+  "capabilitySet": "carplay-standard",
+  "deviceIdentity": { "name": "PCM Audio Fixture", "model": "PCM-Synthetic", "manufacturer": "Fixture", "sourceVersion": "synthetic-1.0" },
+  "displays": [{ "id": "main", "role": "main", "streamType": 110, "widthPixels": 1920, "heightPixels": 1080, "fps": 60, "primaryInputDevice": 1, "featureFlags": 8, "viewAreas": [{ "top": 0, "bottom": 0, "left": 0, "right": 0 }] }],
+  "inputDevices": [{ "uuid": "2a2a2a2a", "name": "PCM Fixture Touch", "displayId": "main", "kind": "multitouch", "maxContacts": 5 }],
+  "audio": { "enabled": true, "sampleRate": 48000, "formatPreset": "pcm-48k", "streamLabels": ["MainAudio", "AltAudio"] },
+  "behavior": { "audioDriftCheck": true }
+}

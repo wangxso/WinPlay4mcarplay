@@ -1,0 +1,12 @@
+{
+  "schema": "winplay-vehicle-profile/v1",
+  "id": "portrait-dynamic-view-area",
+  "label": "竖屏 + 动态 ViewArea（合成数据）",
+  "evidence": { "status": "synthetic-template", "notes": "用于运行时视口变更、safeArea 与触控坐标回归。" },
+  "capabilitySet": "carplay-standard",
+  "deviceIdentity": { "name": "Portrait Fixture", "model": "Portrait-Synthetic", "manufacturer": "Fixture", "sourceVersion": "synthetic-1.0" },
+  "displays": [{ "id": "main", "role": "main", "streamType": 110, "widthPixels": 1200, "heightPixels": 1920, "widthPhysicalMm": 180, "heightPhysicalMm": 288, "fps": 60, "primaryInputDevice": 1, "featureFlags": 8, "viewAreas": [{ "top": 0, "bottom": 0, "left": 0, "right": 0 }, { "top": 120, "bottom": 180, "left": 0, "right": 0 }, { "top": 160, "bottom": 160, "left": 32, "right": 32 }], "initialViewArea": 0, "safeArea": { "top": 160, "bottom": 160, "left": 32, "right": 32 } }],
+  "inputDevices": [{ "uuid": "2a2a2a2a", "name": "Portrait Multitouch", "displayId": "main", "kind": "multitouch", "maxContacts": 10 }],
+  "audio": { "enabled": true, "sampleRate": 48000, "formatPreset": "standard-48k", "streamLabels": ["MainAudio", "Entertainment"] },
+  "behavior": { "dynamicViewArea": true }
+}
