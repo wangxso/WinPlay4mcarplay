@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync(require.resolve('../src/main.cjs'),'utf8');
 function fixture(){
- const writes=[],events=[],context={Object,Math,Error,validateCloseBehavior(){},videoSize:require('../src/display-settings.cjs').videoSize,displayPixels(){return {width:800,height:600,verified:false}},selectedDisplay:()=>({}),async refreshDisplayCapabilities(){},save(value){writes.push(value)},passiveReconnect:{active:false},nativeTheme:{},running:false,send:(...args)=>events.push(args),command(){},updateTray(){},app:{getLocale:()=> 'zh-CN'}};
+ const writes=[],events=[],context={Object,Math,Error,validateCloseBehavior(){},videoSize:require('../src/display-settings.cjs').videoSize,displayPixels(){return {width:800,height:600,verified:false}},selectedDisplay:()=>({}),async refreshDisplayCapabilities(){},save(value){writes.push(value)},passiveReconnect:{active:false},nativeTheme:{},running:false,refreshPlatformBackend(){context.refreshes++;return context.platform},platform:{receiverSupported:true,receiverBackend:'windows',backendOptions:[{id:'windows',available:true,reason:''},{id:'macplay',available:true,reason:''}]},refreshes:0,send:(...args)=>events.push(args),command(){},updateTray(){},app:{getLocale:()=> 'zh-CN'}};
  vm.createContext(context);vm.runInContext(source.match(/^const defaults=.+;$/m)[0]+'\nlet displaySaveRevision=0;settings={...defaults,width:4000};',context);
  const body=source.slice(source.indexOf("case 'save':")+12,source.indexOf("\n case 'start':"));
  vm.runInContext('async function change(arg)'+body,context);return {context,writes,events};
@@ -37,4 +37,21 @@ test('a late exact-mode check cannot override a newer display choice or unrelate
  await r.context.change({mediaVolume:.4});await r.context.change({width:1920,strictPixels:false});done();
  const result=await earlier;assert.equal(result.code,'display-save-superseded');
  assert.equal(r.context.settings.strictPixels,false);assert.equal(r.context.settings.width,1920);assert.equal(r.context.settings.mediaVolume,.4);
+});
+test('receiver backend preference is validated and persisted',async()=>{
+ const r=fixture();const result=await r.context.change({receiverBackend:'macplay'});
+ assert.equal(result.ok,true);assert.equal(r.context.settings.receiverBackend,'macplay');
+ assert.equal(r.writes.at(-1).receiverBackend,'macplay');assert.equal(r.context.refreshes,1);
+ await assert.rejects(r.context.change({receiverBackend:'wine'}),/接收端后端无效/);
+});
+test('receiver backend cannot change while a receiver is running',async()=>{
+ const r=fixture();r.context.running=true;
+ await assert.rejects(r.context.change({receiverBackend:'macplay'}),/请先停止接收再切换接收端/);
+ assert.equal(r.context.settings.receiverBackend,'auto');assert.equal(r.writes.length,0);
+});
+test('an unavailable receiver backend is rejected before saving',async()=>{
+ const r=fixture();const macPlay=r.context.platform.backendOptions.find(item=>item.id==='macplay');
+ macPlay.available=false;macPlay.reason='MacPlay运行库不可用';
+ await assert.rejects(r.context.change({receiverBackend:'macplay'}),/MacPlay运行库不可用/);
+ assert.equal(r.context.settings.receiverBackend,'auto');assert.equal(r.writes.length,0);
 });

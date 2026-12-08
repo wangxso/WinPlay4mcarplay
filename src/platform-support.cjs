@@ -1,28 +1,53 @@
 const MACPLAY_URL = 'https://github.com/Roylyl/MacPlay';
 
-function platformSupport(platform = process.platform, {macPlayRuntime} = {}) {
-  const macPlay = platform === 'darwin' && macPlayRuntime?.available === true;
-  const receiverSupported = platform === 'win32' || macPlay;
-  const receiverBackend = platform === 'win32' ? 'windows' : macPlay ? 'macplay' : 'unavailable';
+function platformSupport(platform = process.platform, {macPlayRuntime, preference = 'auto'} = {}) {
+  const requested = ['auto', 'windows', 'macplay'].includes(preference) ? preference : 'auto';
+  const windowsAvailable = platform === 'win32';
+  const macPlayAvailable = platform === 'darwin' && macPlayRuntime?.available === true;
+  const backendOptions = [
+    {
+      id: 'windows',
+      available: windowsAvailable,
+      reason: windowsAvailable ? '' : 'Windows原生接收端只能在Windows上运行。'
+    },
+    {
+      id: 'macplay',
+      available: macPlayAvailable,
+      reason: macPlayAvailable ? '' : macPlayRuntime?.reason || 'MacPlay接收端只能在macOS上运行。'
+    }
+  ];
+  const selected = requested === 'auto' ? (windowsAvailable ? 'windows' : macPlayAvailable ? 'macplay' : 'unavailable') :
+    requested === 'windows' && windowsAvailable ? 'windows' :
+      requested === 'macplay' && macPlayAvailable ? 'macplay' : 'unavailable';
+  const receiverBackend = selected;
+  const receiverSupported = receiverBackend !== 'unavailable';
+  const windows = receiverBackend === 'windows';
+  const macPlay = receiverBackend === 'macplay';
+  const reason = receiverSupported ? '' :
+    requested === 'windows' ? 'Windows原生接收端只能在Windows上运行。' :
+      requested === 'macplay' ? macPlayRuntime?.reason || 'MacPlay接收端只能在macOS上运行。' :
+        macPlayRuntime?.reason || '当前系统没有可用的接收端后端。';
   return {
     os: platform,
     receiverSupported,
     receiverBackend,
+    receiverBackendPreference: requested,
+    backendOptions,
     features: {
       receiver: receiverSupported,
       bluetooth: receiverSupported,
       wireless: receiverSupported,
-      hotspot: platform === 'win32',
+      hotspot: windows,
       wiredUsb: receiverSupported,
-      systemMedia: platform === 'win32',
-      nativeDisplayMetrics: platform === 'win32'
+      systemMedia: windows,
+      nativeDisplayMetrics: windows
     },
     macPlay: macPlay ? {
       version: macPlayRuntime.version,
       source: macPlayRuntime.source,
       available: true
     } : undefined,
-    receiverSupportReason: receiverSupported ? '' : macPlayRuntime?.reason || '',
+    receiverSupportReason: reason,
     macPlayUrl: MACPLAY_URL
   };
 }

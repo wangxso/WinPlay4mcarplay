@@ -14,6 +14,11 @@ function fixture() {
     }
     return nodes.get(id);
   };
+  node('receiverBackend').options = [
+    {value: 'auto', disabled: false, title: ''},
+    {value: 'windows', disabled: false, title: ''},
+    {value: 'macplay', disabled: false, title: ''}
+  ];
   const context = {
     platformInfo: {receiverSupported: true},
     config: {wirelessMode: 'hotspot'},
@@ -50,7 +55,14 @@ test('macOS exposes a clear UI-only notice and disables live receiver controls',
 test('MacPlay backend keeps receiver controls active and switches wireless mode to LAN', () => {
   const {context, node} = fixture();
   node('wirelessMode').value = 'hotspot';
-  context.applyPlatformSupport({receiverSupported: true, receiverBackend: 'macplay'});
+  context.applyPlatformSupport({
+    receiverSupported: true,
+    receiverBackend: 'macplay',
+    backendOptions: [
+      {id: 'windows', available: false, reason: 'Windows only'},
+      {id: 'macplay', available: true, reason: ''}
+    ]
+  });
   assert.equal(node('platform-notice').hidden, true);
   assert.equal(node('wirelessMode').value, 'lan');
   assert.equal(node('wirelessMode').option.disabled, true);
@@ -58,6 +70,20 @@ test('MacPlay backend keeps receiver controls active and switches wireless mode 
   assert.equal(node('hotspot-settings').textContent, '打开定位设置');
   assert.match(node('wireless-help').textContent, /MacPlay接收管线/);
   assert.equal(node('start').disabled, false);
+  assert.equal(node('receiverBackend').options.find(item => item.value === 'windows').disabled, true);
+  assert.equal(node('receiverBackend').options.find(item => item.value === 'macplay').disabled, false);
+  assert.match(node('receiver-backend-help').textContent, /MacPlay接收管线/);
+});
+
+test('MacPlay backend keeps wired connection help in wired mode', () => {
+  const {context, node} = fixture();
+  context.config.connectionType = 'wired';
+  context.applyPlatformSupport({
+    receiverSupported: true,
+    receiverBackend: 'macplay',
+    backendOptions: [{id: 'windows', available: false, reason: ''}, {id: 'macplay', available: true, reason: ''}]
+  });
+  assert.match(node('connection-help').textContent, /USB数据线/);
 });
 
 test('Windows keeps the notice hidden and live controls enabled', () => {

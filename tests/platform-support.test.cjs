@@ -9,7 +9,10 @@ const {
 test('Windows keeps the complete receiver capability set', () => {
   const value = platformSupport('win32');
   assert.equal(value.receiverSupported, true);
+  assert.equal(value.receiverBackendPreference, 'auto');
   assert.ok(Object.values(value.features).every(Boolean));
+  assert.equal(value.backendOptions.find(item => item.id === 'windows').available, true);
+  assert.equal(value.backendOptions.find(item => item.id === 'macplay').available, false);
   assert.equal(systemSettingsUrl('bluetooth', 'win32'), 'ms-settings:bluetooth');
   assert.equal(systemSettingsUrl('hotspot', 'win32'), 'ms-settings:network-mobilehotspot');
 });
@@ -37,6 +40,25 @@ test('macOS enables receiver features when a complete MacPlay runtime is availab
   assert.equal(value.features.hotspot, false);
   assert.equal(value.features.wiredUsb, true);
   assert.equal(value.macPlay.version, '1.3.2');
+});
+
+test('an explicit backend is used only when it is runnable on the current host', () => {
+  const windows = platformSupport('win32', {preference: 'windows'});
+  assert.equal(windows.receiverBackend, 'windows');
+  assert.equal(windows.features.hotspot, true);
+  const windowsAsMacPlay = platformSupport('win32', {preference: 'macplay'});
+  assert.equal(windowsAsMacPlay.receiverSupported, false);
+  assert.match(windowsAsMacPlay.receiverSupportReason, /MacPlay/);
+
+  const macPlay = platformSupport('darwin', {
+    preference: 'macplay',
+    macPlayRuntime: {available: true, version: '1.3.2', source: 'cached'}
+  });
+  assert.equal(macPlay.receiverBackend, 'macplay');
+  assert.equal(macPlay.features.hotspot, false);
+  const macAsWindows = platformSupport('darwin', {preference: 'windows'});
+  assert.equal(macAsWindows.receiverSupported, false);
+  assert.match(macAsWindows.receiverSupportReason, /Windows/);
 });
 
 test('macOS settings links use System Settings extensions', () => {

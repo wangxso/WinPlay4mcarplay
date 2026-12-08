@@ -16,7 +16,7 @@ function applyLanguage(){
   document.querySelectorAll('[data-i18n]').forEach(node=>{node.textContent=formatText(node.dataset.i18n,node._translationValues)+(node._resultDetail?'\n'+resultDetail(node._resultDetail):'')});
   for(const [name,attribute] of [['title','title'],['aria','aria-label'],['placeholder','placeholder'],['alt','alt']])document.querySelectorAll('[data-i18n-'+name+']').forEach(node=>node.setAttribute(attribute,t(node.dataset['i18n'+name[0].toUpperCase()+name.slice(1)])));
   document.querySelectorAll('option[data-device-label]').forEach(option=>{option.textContent=option.dataset.deviceLabel+(option.dataset.annotation?' · '+t(option.dataset.annotation):'')});
-  updateDisplaySummary();renderUpdates();renderLogs();renderMediaFormat();renderNetwork();renderBench();
+  updateDisplaySummary();renderUpdates();renderLogs();renderMediaFormat();renderNetwork();renderBench();renderReceiverBackend();
 }
 function toast(source){text('toast',source);$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,4500)}
 async function call(op,arg){const result=await winplay.call(op,arg);if(!result.ok&&result.code!=='display-save-superseded')toast(result.error);return result}
@@ -87,12 +87,14 @@ function renderNetwork(){
 }
 function applyPlatformSupport(info){
   platformInfo=info||platformInfo;
+  renderReceiverBackend();
   if(receiverPlatformSupported()){
     $('platform-notice').hidden=true;
     if(platformInfo.receiverBackend==='macplay')applyMacPlayControls();
     return;
   }
   $('platform-notice').hidden=false;
+  text('platform-notice-detail',platformInfo.receiverSupportReason||'未找到可用MacPlay运行时；请安装MacPlay（1.2.4或更高版本），或执行npm run macplay:fetch。');
   text('start','当前平台不支持接收');$('start').disabled=true;
   text('status','当前平台不支持接收');text('status-detail','macOS可查看显示与音频设置、运行离线台架；实时CarPlay接收请使用MacPlay。');
   text('side-status','当前平台不支持接收');
@@ -103,12 +105,28 @@ function applyPlatformSupport(info){
   for(const id of ['wired-mode','wireless-mode','targetBluetooth','refresh-bt','autoStartUsb','autoReconnect','wirelessMode','ssid','password','channel','networkInterface','lanAccessPointMac','read-network','refresh-network','network-auto','hotspot-settings'])$(id).disabled=true;
   networkInfo={mode:config.wirelessMode,selection:{ok:false,code:'PLATFORM_UNSUPPORTED'}};networkBusy=false;renderNetwork();
 }
+function renderReceiverBackend(){
+  const select=$('receiverBackend');if(!config||!select)return;
+  const preference=config.receiverBackend||'auto',options=new Map((platformInfo.backendOptions||[]).map(item=>[item.id,item]));
+  select.value=preference;
+  for(const option of select.options||[]){
+    if(option.value==='auto'){option.disabled=false;continue}
+    const info=options.get(option.value);option.disabled=!info?.available;option.title=info?.reason||'';
+  }
+  if(!receiverPlatformSupported()){
+    text('receiver-backend-help','所选接收端后端在当前系统不可用。');
+    return;
+  }
+  if(platformInfo.receiverBackend==='windows')text('receiver-backend-help','使用Windows原生蓝牙、Wi-Fi、USB和系统媒体管线。');
+  else if(platformInfo.receiverBackend==='macplay')text('receiver-backend-help','使用MacPlay接收管线；CarPlay画面显示在MacPlay原生窗口。');
+  else text('receiver-backend-help','自动选择当前系统可用的接收端。');
+}
 function applyMacPlayControls(){
   const hotspot=$('wirelessMode')?.querySelector?.('option[value="hotspot"]');
   if(hotspot)hotspot.disabled=true;
   if(config.wirelessMode!=='lan')config.wirelessMode='lan';
   $('wirelessMode').value='lan';
-  text('connection-help','通过蓝牙配对后使用Mac与iPhone共用的Wi-Fi连接。');
+  text('connection-help',config.connectionType==='wired'?'通过MacPlay接收管线连接USB数据线，无需填写Wi-Fi信息。':'通过蓝牙配对后使用Mac与iPhone共用的Wi-Fi连接。');
   text('wireless-help','macOS使用MacPlay接收管线。选择现有局域网并填写iPhone所用Wi-Fi的名称、密码和信道；首次配对请在系统蓝牙设置中完成。');
   text('ssid-label','Mac与iPhone共用的Wi-Fi名称（SSID）');
   text('password-label','Wi-Fi共享密码');
@@ -385,6 +403,13 @@ winplay.on(message=>{
   for(const item of r.diagnostics||[])logs.push(diagnosticLine(item));renderLogs();text('auth-status',r.auth?'文件已就绪，等待iPhone验证':'缺少文件');
   bindNetworkEditing();
   for(const key of ['ssid','password','channel','fps','theme','closeBehavior','language']){$(key).value=config[fieldKey(key)];$(key).addEventListener('change',()=>save(fieldKey(key),['channel','fps'].includes(key)?Number($(key).value):$(key).value))}
+  $('receiverBackend').addEventListener('change',async()=>{
+    const value=$('receiverBackend').value;
+    if(value===config.receiverBackend)return;
+    const saved=await save('receiverBackend',value);
+    if(!saved.ok){$('receiverBackend').value=config.receiverBackend||'auto';return}
+    location.reload();
+  });
   for(const key of ['targetBluetooth','targetUsb','inputDevice','outputDevice'])$(key).addEventListener('change',()=>save(fieldKey(key),$(key).value));
   $('networkInterface').addEventListener('change',async()=>{await save(fieldKey('networkInterface'),$('networkInterface').value);await networks()});
   $('network-auto').onclick=async()=>{invalidateNetworkRead('networkInterface');await save(fieldKey('networkInterface'),'');await networks()};
