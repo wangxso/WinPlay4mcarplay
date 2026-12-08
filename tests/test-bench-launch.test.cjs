@@ -21,17 +21,21 @@ test('bench automation accepts control and scenario file arguments in both commo
   assert.deepEqual(parseBenchAutomationLaunch([
     'electron.exe', '.',
     '--winplay-bench-control-file', 'C:\\bench\\control.json',
-    '--winplay-bench-scenario', 'C:\\bench\\scenario.json'
+    '--winplay-bench-scenario', 'C:\\bench\\scenario.json',
+    '--winplay-bench-run-id', '20261208-a1b2c3'
   ]), {
     controlFile: 'C:\\bench\\control.json',
-    scenarioFile: 'C:\\bench\\scenario.json'
+    scenarioFile: 'C:\\bench\\scenario.json',
+    runId: '20261208-a1b2c3'
   });
   assert.deepEqual(parseBenchAutomationLaunch([
     '--winplay-bench-control-file=C:\\bench\\control.json',
-    '--winplay-bench-scenario=C:\\bench\\scenario.json'
+    '--winplay-bench-scenario=C:\\bench\\scenario.json',
+    '--winplay-bench-run-id=20261208-a1b2c3'
   ]), {
     controlFile: 'C:\\bench\\control.json',
-    scenarioFile: 'C:\\bench\\scenario.json'
+    scenarioFile: 'C:\\bench\\scenario.json',
+    runId: '20261208-a1b2c3'
   });
   assert.deepEqual(parseBenchAutomationLaunch(['--winplay-bench-scenario', 'scenario.json']), {scenarioFile: 'scenario.json'});
   assert.equal(parseBenchAutomationLaunch(['electron.exe', '.']), null);
@@ -40,8 +44,14 @@ test('bench automation accepts control and scenario file arguments in both commo
 test('bench automation rejects missing, empty and duplicate file arguments', () => {
   assert.throws(() => parseBenchAutomationLaunch(['--winplay-bench-scenario']), /requires a file path/);
   assert.throws(() => parseBenchAutomationLaunch(['--winplay-bench-control-file=']), /requires a file path/);
+  assert.throws(() => parseBenchAutomationLaunch(['--winplay-bench-control-file', 'control.json']), /requires --winplay-bench-run-id/);
+  assert.throws(() => parseBenchAutomationLaunch([
+    '--winplay-bench-control-file', 'control.json',
+    '--winplay-bench-run-id', 'bad run id'
+  ]), /letters, digits/);
   assert.throws(() => parseBenchAutomationLaunch([
     '--winplay-bench-control-file', 'one.json',
-    '--winplay-bench-control-file', 'two.json'
+    '--winplay-bench-control-file', 'two.json',
+    '--winplay-bench-run-id', 'run-a'
   ]), /only once/);
 });

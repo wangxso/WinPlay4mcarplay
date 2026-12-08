@@ -25,7 +25,7 @@ Use `scenarios/schema/winplay-bench-v1.schema.json` as the editor schema. Runtim
 
 In a live `201-r4b-03` run, cancel the iPhone's network-join prompt while keeping its RFCOMM link alive, then click **Mark iPhone network join canceled**. This records `network.cancelled` and arms the one-time late-`0x4301` replay rule for the current generation.
 
-For unattended Windows execution, launch WinPlay with both `--winplay-bench-scenario <scenario.json>` and `--winplay-bench-control-file <control.json>`. The scenario starts without UI clicks, and the control endpoint file exposes `{port, token, url, statusUrl}` as soon as the loopback API is listening. See [`VEHICLE-REGRESSION.md`](VEHICLE-REGRESSION.md#live-strict-mode-and-control-api) for the endpoint file contract and failure format.
+For unattended Windows execution, launch WinPlay with `--winplay-bench-scenario <scenario.json>`, a unique `--winplay-bench-control-file <control.json>`, and its matching `--winplay-bench-run-id <runId>`. The scenario starts without UI clicks, and the endpoint file exposes `{ready, runId, port, token, url, statusUrl, scenarioSha256, expiresAt}` only after the live scenario is ready to accept actions. See [`VEHICLE-REGRESSION.md`](VEHICLE-REGRESSION.md#live-strict-mode-and-control-api) for the endpoint file contract, error codes, ACL, and failure retention.
 
 ## Current example scenarios
 

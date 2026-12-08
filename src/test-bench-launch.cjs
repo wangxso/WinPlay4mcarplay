@@ -42,10 +42,16 @@ function parseBenchAutomationLaunch(argv) {
   const args = Array.isArray(argv) ? argv : [];
   const controlFile = benchArgumentValue(args, '--winplay-bench-control-file');
   const scenarioFile = benchArgumentValue(args, '--winplay-bench-scenario');
-  if (!controlFile && !scenarioFile) return null;
+  const runId = benchArgumentValue(args, '--winplay-bench-run-id');
+  if (runId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(runId)) {
+    throw new Error('--winplay-bench-run-id must use letters, digits, dot, underscore or dash');
+  }
+  if (controlFile && !runId) throw new Error('--winplay-bench-control-file requires --winplay-bench-run-id');
+  if (!controlFile && !scenarioFile && !runId) return null;
   return {
     ...(controlFile ? { controlFile } : {}),
-    ...(scenarioFile ? { scenarioFile } : {})
+    ...(scenarioFile ? { scenarioFile } : {}),
+    ...(runId ? { runId } : {})
   };
 }
 

@@ -25,9 +25,11 @@ if(!selfTest&&!app.requestSingleInstanceLock()){app.quit();process.exit(0)}
 app.on('second-instance',(_event,commandLine)=>{try{const launch=parseTestBenchLaunch(commandLine);if(launch){applyTestBenchLaunch(launch);return}restoreMain()}catch(error){restoreMain();log('Compatibility bench: launcher failed',error.message,true)}});
 app.setName('WinPlay');app.setAppUserModelId('io.github.roylyl.winplay');app.setPath('userData',selfTest?fs.mkdtempSync(path.join(os.tmpdir(),'winplay-test-')):path.join(app.getPath('appData'),'WinPlay'));
 const root=path.resolve(__dirname,'..'),uiRoot=path.join(__dirname,'ui');
+const benchRunId=startupBenchAutomation?.runId;
 const benchControlFilePath=startupBenchAutomation?.controlFile?path.resolve(startupBenchAutomation.controlFile):undefined;
 const startupBenchScenarioFile=startupBenchAutomation?.scenarioFile?path.resolve(startupBenchAutomation.scenarioFile):undefined;
 if(benchControlFilePath&&startupBenchScenarioFile&&benchControlFilePath===startupBenchScenarioFile)throw new Error('Bench control and scenario files must be different');
+if(benchControlFilePath&&!benchRunId)throw new Error('Bench control file requires a run ID');
 const macPlayRuntime=process.platform==='darwin'?findMacPlayRuntime({root}):{available:false};
 let platform=platformSupport(process.platform,{macPlayRuntime});
 const resources=app.isPackaged?process.resourcesPath:path.join(root,'resources');
@@ -40,7 +42,7 @@ const runtime=path.join(resources,'node/node.exe'),dataDir=path.join(app.getPath
 const defaults={language:'system',resolutionMode:'preset',strictPixels:false,fullScreen:false,closeBehavior:'ask',autoReconnect:false,autoStartUsb:true,connectionType:'wireless',wirelessMode:'hotspot',lanSsid:'',lanPassword:'',lanChannel:36,lanNetworkInterface:'',lanAccessPointMac:'',width:1280,height:720,fps:60,theme:'system',displayId:0,audioEnabled:true,mediaVolume:1,callVolume:1,inputDevice:'',outputDevice:'',ssid:'',password:'',channel:0,targetBluetooth:'',lastBluetooth:'',targetUsb:'',lastUsb:'',networkInterface:'',receiverBackend:'auto',testBenchProfile:'off',testBenchCrashIapLink:true,testBenchCrashTunnel130:true,testBenchMfi32SilentSeen:false,testBenchMfi20Accepted:false,testBenchStrictMbux:true,strictConformance:false};
 let systemMedia,tray,updates,startController,macPlayBackend,macPlayConfig,macPlayFallbackTimer,macPlayFallbackConfig,nativeMonitorRead,nativeMonitorEpoch=0,nativeMonitors=[],updatePromptOpen=false,videoHidden=false;
 let displaySaveRevision=0;
-let scenarioBenchScenario=null,scenarioBenchController=null,scenarioBenchLiveStarted=false,scenarioBenchReceiverStart=null,scenarioBenchControlServer=null,scenarioBenchControlInfo=null,scenarioBenchGeneration=1;
+let scenarioBenchScenario=null,scenarioBenchController=null,scenarioBenchLiveStarted=false,scenarioBenchReceiverStart=null,scenarioBenchControlServer=null,scenarioBenchControlInfo=null,scenarioBenchGeneration=1,benchFailureExitScheduled=false;
 let strictConformanceMonitor=null,strictRunProfileId='',strictRunStartedAt='',strictRunStartedMonoNs=0n,strictRunObservationCount=0,strictRunReportPath='',pendingScreenRecoveryCheck=false;
 let wired={status:'idle',count:0},wiredScan,usbMonitor,autoUsbParent,wiredPhones=[];
 let videoClosePromptOpen=false,closePromptOpen=false,connectionEpoch=0,reconnecting=false;
@@ -265,35 +267,63 @@ function scenarioDirectory(){return app.isPackaged?path.join(app.getAppPath(),'s
 function vehicleProfileList(){const {listVehicleProfiles}=require(path.join(engineRoot,'build/engine/vehicleProfiles.js'));return listVehicleProfiles()}
 function beginStrictRun(config){strictConformanceMonitor=null;strictRunProfileId='';strictRunObservationCount=0;strictRunReportPath='';pendingScreenRecoveryCheck=false;if(config.strictConformance!==true)return;const {getVehicleProfile}=require(path.join(engineRoot,'build/engine/vehicleProfiles.js'));const {StrictConformanceMonitor}=require(path.join(engineRoot,'build/engine/bench/conformance.js'));strictRunProfileId=config.testBenchProfile||'off';strictConformanceMonitor=new StrictConformanceMonitor(getVehicleProfile(strictRunProfileId),true);strictRunStartedAt=new Date().toISOString();strictRunStartedMonoNs=process.hrtime.bigint()}
 function finalizeStrictRun(reason='stopped'){if(!strictConformanceMonitor)return;const report={...strictConformanceMonitor.summary(),executionMode:'live-receiver',startedAt:strictRunStartedAt,endedAt:new Date().toISOString(),exitReason:reason,observationCount:strictRunObservationCount};const directory=path.join(dataDir,'bench-runs','strict');fs.mkdirSync(directory,{recursive:true});const stamp=new Date().toISOString().replace(/[:.]/g,'-');strictRunReportPath=path.join(directory,`${stamp}-${strictRunProfileId}.json`);fs.writeFileSync(strictRunReportPath,JSON.stringify(report,null,2)+'\n','utf8');strictConformanceMonitor=null;pendingScreenRecoveryCheck=false;send('strict-report',{report,path:strictRunReportPath});log('Strict Conformance 回归报告已写入',strictRunReportPath,true)}
+function benchError(code,message,cause){const error=new Error(message,cause?{cause}:undefined);error.benchCode=code;return error}
+function benchFailureCode(error,fallback){return error?.benchCode||(typeof error?.code==='string'&&/^CONTROL_/.test(error.code)?error.code:fallback)}
+function prepareBenchControlFile(){
+ if(!benchControlFilePath)return;
+ let existing;
+ try{existing=JSON.parse(fs.readFileSync(benchControlFilePath,'utf8'))}
+ catch(error){
+  if(error?.code==='ENOENT')return;
+  if(error instanceof SyntaxError)throw benchError('CONTROL_FILE_INVALID','已有台架控制端点文件不是有效 JSON',error);
+  throw benchError('CONTROL_FILE_READ_FAILED','无法读取已有台架控制端点文件',error);
+ }
+ if(!existing||typeof existing!=='object'||Array.isArray(existing)||typeof existing.runId!=='string'||!existing.runId)throw benchError('CONTROL_FILE_INVALID','已有台架控制端点文件缺少 runId');
+ if(existing.runId!==benchRunId)throw benchError('CONTROL_FILE_CONFLICT','台架控制端点文件属于另一个 runId');
+ removeBenchControlFile(benchControlFilePath,{runId:benchRunId});
+}
 function closeScenarioControlApi(){
  if(scenarioBenchControlServer){try{scenarioBenchControlServer.close()}catch(error){log('台架控制 API 关闭失败',error.message,true)}scenarioBenchControlServer=undefined}
  scenarioBenchControlInfo=undefined;
- if(benchControlFilePath){try{removeBenchControlFile(benchControlFilePath)}catch(error){log('台架控制端点文件清理失败',error.message,true)}}
+ if(benchControlFilePath){try{removeBenchControlFile(benchControlFilePath,{runId:benchRunId,successOnly:true})}catch(error){log('台架控制端点文件清理失败',error.message,true)}}
 }
-function writeBenchControlFailure(error){
+function writeBenchControlFailure(error,code){
  if(!benchControlFilePath)return;
  const message=(error instanceof Error?error.message:String(error||'台架自动启动失败')).replace(/[\r\n]/g,' ').slice(0,512);
  try{
   writeBenchControlFile(benchControlFilePath,{
    schema:'winplay-bench-control/v1',
    ok:false,
+   ready:false,
+   runId:benchRunId,
    pid:process.pid,
    scenarioId:scenarioBenchScenario?.id??null,
+   errorCode:code,
    error:message,
+   winplayVersion:app.getVersion(),
    createdAt:new Date().toISOString()
   });
  }catch(writeError){log('台架控制端点失败文件写入失败',writeError.message,true)}
 }
+function reportBenchFailure(error,fallbackCode,{exit=false}={}){
+ const code=benchFailureCode(error,fallbackCode),message=(error instanceof Error?error.message:String(error||'台架自动启动失败')).replace(/[\r\n]/g,' ').slice(0,512);
+ writeBenchControlFailure(error,code);
+ console.error(`[WinPlay bench] runId=${benchRunId||'-'} code=${code}: ${message}`);
+ if(exit&&!benchFailureExitScheduled){
+  benchFailureExitScheduled=true;
+  setTimeout(()=>app.exit(2),50);
+ }
+}
 function controlLoopback(address){return address==='127.0.0.1'||address==='::1'||address==='::ffff:127.0.0.1'}
 function controlTokenMatches(value){const expected=Buffer.from(String(scenarioBenchControlInfo?.token||''));const received=Buffer.from(String(value||'').replace(/^Bearer\s+/i,''));return expected.length>0&&expected.length===received.length&&timingSafeEqual(expected,received)}
-function startScenarioControlApi(){
+function startScenarioControlApi({scenarioSha256=''}={}){
  closeScenarioControlApi();const token=randomBytes(24).toString('hex');
  const server=http.createServer(async(req,res)=>{
   res.setHeader('Content-Type','application/json; charset=utf-8');
   if(!controlLoopback(req.socket.remoteAddress)){res.writeHead(403);res.end(JSON.stringify({ok:false,error:'loopback clients only'}));return}
   if(!controlTokenMatches(req.headers.authorization)){res.writeHead(401);res.end(JSON.stringify({ok:false,error:'invalid bearer token'}));return}
   try{
-   if(req.method==='GET'&&req.url==='/v1/status'){res.writeHead(200);res.end(JSON.stringify({ok:true,status:await scenarioBenchController?.status(),live:scenarioBenchLiveStarted}));return}
+   if(req.method==='GET'&&req.url==='/v1/status'){const status=await scenarioBenchController?.status(),live=scenarioBenchLiveStarted;res.writeHead(200);res.end(JSON.stringify({ok:true,status,live,ready:live&&status?.state==='running'}));return}
    if(req.method!=='POST'||req.url!=='/v1/control'){res.writeHead(404);res.end(JSON.stringify({ok:false,error:'unknown control route'}));return}
    let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>16384)throw Error('request body exceeds 16 KiB')}
    const value=JSON.parse(body||'{}'),reply=await executeScenarioControl(value);
@@ -303,26 +333,39 @@ function startScenarioControlApi(){
  scenarioBenchControlServer=server;
  return new Promise((resolve,reject)=>{
   let settled=false;
-  const fail=error=>{
-   if(settled){log('台架控制 API 异常',error?.message||String(error),true);closeScenarioControlApi();return}
-   settled=true;closeScenarioControlApi();reject(error);
+  const fail=(error,fallbackCode)=>{
+   const failure=error instanceof Error?error:Error(String(error));
+   if(!failure.benchCode)failure.benchCode=typeof failure.code==='string'&&/^CONTROL_/.test(failure.code)?failure.code:fallbackCode;
+   if(settled){log('台架控制 API 异常',failure.message,true);closeScenarioControlApi();if(startupBenchScenarioFile)reportBenchFailure(failure,'CONTROL_API_FAILED',{exit:true});return}
+   settled=true;closeScenarioControlApi();reject(failure);
   };
-  server.once('error',fail);
-  server.once('listening',()=>{
+  server.once('error',error=>fail(error,'CONTROL_PORT_BIND_FAILED'));
+  server.once('listening',async()=>{
    const address=server.address();
-   if(!address||typeof address==='string'){fail(Error('台架控制 API 未获得有效端口'));return}
-   const info={port:address.port,url:`http://127.0.0.1:${address.port}/v1/control`,statusUrl:`http://127.0.0.1:${address.port}/v1/status`,token};
+   if(!address||typeof address==='string'){fail(benchError('CONTROL_PORT_BIND_FAILED','台架控制 API 未获得有效端口'),'CONTROL_PORT_BIND_FAILED');return}
+   let status;
+   try{status=await scenarioBenchController?.status()}catch(error){fail(benchError('SCENARIO_NOT_READY','无法确认 live scenario 已就绪',error),'SCENARIO_NOT_READY');return}
+   if(!scenarioBenchLiveStarted||status?.state!=='running'){fail(benchError('SCENARIO_NOT_READY','live scenario 尚未进入可接收动作状态'),'SCENARIO_NOT_READY');return}
+   const info={ready:true,runId:benchRunId,port:address.port,url:`http://127.0.0.1:${address.port}/v1/control`,statusUrl:`http://127.0.0.1:${address.port}/v1/status`,token};
    scenarioBenchControlInfo=info;
    try{
-    if(benchControlFilePath)writeBenchControlFile(benchControlFilePath,{
-     schema:'winplay-bench-control/v1',
-     ok:true,
-     pid:process.pid,
-     ...info,
-     scenarioId:scenarioBenchScenario?.id??null,
-     createdAt:new Date().toISOString()
-    });
-   }catch(error){fail(error);return}
+    if(benchControlFilePath){
+     const createdAt=new Date().toISOString(),startedAt=status.startedAt,timeoutMs=Number(scenarioBenchScenario?.timeoutMs);
+     const expiresAt=startedAt&&Number.isFinite(Date.parse(startedAt))&&Number.isInteger(timeoutMs)?new Date(Date.parse(startedAt)+timeoutMs).toISOString():undefined;
+     writeBenchControlFile(benchControlFilePath,{
+      schema:'winplay-bench-control/v1',
+      ok:true,
+      ...info,
+      pid:process.pid,
+      scenarioId:scenarioBenchScenario?.id??null,
+      ...(scenarioSha256?{scenarioSha256}:{}),
+      winplayVersion:app.getVersion(),
+      ...(startedAt?{scenarioStartedAt:startedAt}:{}),
+      createdAt,
+      ...(expiresAt?{expiresAt}:{})
+     });
+    }
+   }catch(error){fail(error,'CONTROL_FILE_WRITE_FAILED');return}
    settled=true;resolve(info);
   });
   server.listen(0,'127.0.0.1');
@@ -367,24 +410,29 @@ async function executeScenarioControl(value){
 function readBenchScenario(file){const value=JSON.parse(fs.readFileSync(file,'utf8'));const {validateScenario}=require(path.join(engineRoot,'build/engine/bench/scenario.js'));return validateScenario(value)}
 function createScenarioController(virtual=false){const {BenchController}=require(path.join(engineRoot,'build/engine/bench/scenarioRunner.js'));const clock=virtual?new (require(path.join(engineRoot,'build/engine/bench/clock.js')).VirtualBenchClock)():undefined;return new BenchController({clock,onEvent:event=>{send('scenario-bench-event',{event});if(Number.isInteger(event.generation))scenarioBenchGeneration=event.generation;if(['run.stopped','run.timeout'].includes(event.name))closeScenarioControlApi()},onTimeout:()=>scenarioBenchLiveStarted?stopScenarioReceiver():undefined,faultHooks:{action:(actionId,action,generation)=>command({command:'bench-install-action',actionId,action,generation}),release:(resource,generation)=>command({command:'bench-release-resource',resource,generation}),releaseAction:(actionId,resource,generation)=>command({command:'bench-release-action',actionId,resource,generation})}})}
 async function startLiveScenario(){
- if(platform.receiverBackend!=='windows')throw Error('实时场景台架目前仅支持Windows原生接收端');
- if(!scenarioBenchScenario)throw Error('请先加载一个 JSON 场景');
- if(!authExists())throw Error('请先导入 WinPlay 原有认证文件');
- if(settings.connectionType==='wired')throw Error('实时场景台架目前要求使用无线接收端；请切换到无线后重试');
- if(running)throw Error('请先停止当前普通接收，再从台架场景启动');
+ if(platform.receiverBackend!=='windows')throw benchError('BACKEND_UNSUPPORTED','实时场景台架目前仅支持Windows原生接收端');
+ if(!scenarioBenchScenario)throw benchError('SCENARIO_LOAD_FAILED','请先加载一个 JSON 场景');
+ if(!authExists())throw benchError('AUTH_MISSING','请先导入 WinPlay 原有认证文件');
+ if(settings.connectionType==='wired')throw benchError('WIRED_MODE_UNSUPPORTED','实时场景台架目前要求使用无线接收端；请切换到无线后重试');
+ if(running)throw benchError('RECEIVER_ACTIVE','请先停止当前普通接收，再从台架场景启动');
  scenarioBenchController=createScenarioController(false);
  try{
-  scenarioBenchController.load(scenarioBenchScenario);
+  try{scenarioBenchController.load(scenarioBenchScenario)}catch(error){throw benchError('SCENARIO_INVALID',error?.message||'台架场景无效',error)}
   await scenarioBenchController.start({outputDir:path.join(dataDir,'bench-runs'),generation:1,mcarplayCandidateSha:process.env.MCARPLAY_CANDIDATE_SHA,enabledFlags:['ui-live','receiver-events']});scenarioBenchGeneration=1;
-  const controlApi=await startScenarioControlApi();scenarioBenchLiveStarted=true;
+  const {scenarioSha256}=require(path.join(engineRoot,'build/engine/bench/scenario.js'));
+  const scenarioHash=scenarioSha256(scenarioBenchScenario);
+  scenarioBenchLiveStarted=true;
+  const controlApi=await startScenarioControlApi({scenarioSha256:scenarioHash});
   const controller=scenarioBenchController;
   scenarioBenchReceiverStart=start({...settings,benchScenarioId:scenarioBenchScenario.id,benchScenarioIdentities:scenarioBenchScenario.receiverIdentitySets,benchScenarioProfiles:scenarioBenchScenario.networkProfiles}).catch(async error=>{
-   log('Scenario bench receiver failed to start',error.message,true);scenarioBenchLiveStarted=false;closeScenarioControlApi();writeBenchControlFailure(error);
+   log('Scenario bench receiver failed to start',error.message,true);scenarioBenchLiveStarted=false;closeScenarioControlApi();
+   reportBenchFailure(error,'RECEIVER_START_FAILED',{exit:!!startupBenchScenarioFile});
    await controller.fail('receiver failed to start: '+String(error?.code||error?.message||'unknown error')).catch(()=>{});
    send('scenario-bench-error',{error:error?.message||'实时接收端启动失败'});
   });
   return {status:{...(await scenarioBenchController.status()),live:true},controlApi};
  }catch(error){
+  if(!error.benchCode)error.benchCode='SCENARIO_START_FAILED';
   scenarioBenchLiveStarted=false;
   closeScenarioControlApi();
   if(scenarioBenchController)await scenarioBenchController.stop().catch(()=>{});
@@ -393,13 +441,17 @@ async function startLiveScenario(){
 }
 async function startAutomaticBenchScenario(file){
  try{
-  scenarioBenchScenario=readBenchScenario(file);scenarioBenchController=null;
+  try{scenarioBenchScenario=readBenchScenario(file)}catch(error){
+   const loadFailure=['ENOENT','EACCES','EPERM'].includes(error?.code);
+   throw benchError(loadFailure?'SCENARIO_LOAD_FAILED':'SCENARIO_INVALID',error?.message||'无法加载台架场景',error);
+  }
+  scenarioBenchController=null;
   const started=await startLiveScenario();
   log('Bench automation: live scenario started',JSON.stringify({scenarioId:scenarioBenchScenario.id,port:started.controlApi?.port||0,controlFileProvided:!!benchControlFilePath}),true);
  }catch(error){
   log('Bench automation: live scenario failed',error.message,true);
   send('scenario-bench-error',{error:error?.message||'台架场景自动启动失败'});
-  writeBenchControlFailure(error);
+  reportBenchFailure(error,'SCENARIO_START_FAILED',{exit:true});
  }
 }
 function listBenchScenarios(){const directory=scenarioDirectory();return fs.readdirSync(directory,{withFileTypes:true}).filter(entry=>entry.isFile()&&entry.name.endsWith('.json')).map(entry=>{try{const value=JSON.parse(fs.readFileSync(path.join(directory,entry.name),'utf8'));return {id:value.id,label:value.id,file:entry.name}}catch{return null}}).filter(Boolean)}
@@ -747,7 +799,12 @@ app.whenReady().then(async()=>{
  load();
  if(normalizePlatformSettings())save();
  refreshPlatformBackend();
- if(benchControlFilePath){try{removeBenchControlFile(benchControlFilePath)}catch(error){log('台架控制端点旧文件清理失败',error.message,true)}}
+ try{prepareBenchControlFile()}catch(error){
+  const code=benchFailureCode(error,'CONTROL_FILE_INVALID');
+  console.error(`[WinPlay bench] runId=${benchRunId||'-'} code=${code}: ${String(error?.message||error).replace(/[\r\n]/g,' ').slice(0,512)}`);
+  app.exit(2);
+  return;
+ }
  if(strictConformanceFromArgs){settings.strictConformance=true;save()}
  if(startupTestBench){selectTestBenchProfile(startupTestBench.profile)}
  await refreshDisplayCapabilities();
