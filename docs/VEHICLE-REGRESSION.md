@@ -29,6 +29,47 @@ Enable **Strict Conformance Mode** in the profile panel or launch WinPlay with `
 
 Load and start a live scenario to enable the loopback Control API. The UI reveals its `127.0.0.1` URL and one-run bearer token. Example request:
 
+For unattended Windows runs, skip UI automation with:
+
+```powershell
+WinPlay.exe `
+  --winplay-bench-scenario C:\bench\scenario.json `
+  --winplay-bench-control-file C:\bench\control.json
+```
+
+The `--option=value` form is also accepted. The scenario starts after the app UI loads and must satisfy normal live-bench prerequisites: Windows native receiver backend, imported authentication files, wireless receiving mode, and no active ordinary receiver.
+
+When the Control API is listening, WinPlay atomically writes:
+
+```json
+{
+  "schema": "winplay-bench-control/v1",
+  "ok": true,
+  "pid": 1234,
+  "port": 54321,
+  "token": "one-run-bearer-token",
+  "url": "http://127.0.0.1:54321/v1/control",
+  "statusUrl": "http://127.0.0.1:54321/v1/status",
+  "scenarioId": "205-media-touch-recovery",
+  "createdAt": "2026-12-08T00:00:00.000Z"
+}
+```
+
+The file is removed when the API closes, the scenario stops/times out, or WinPlay quits. A stale file from an earlier process is deleted during startup. If automatic live-scenario startup fails, WinPlay writes a diagnostic file instead:
+
+```json
+{
+  "schema": "winplay-bench-control/v1",
+  "ok": false,
+  "pid": 1234,
+  "scenarioId": "205-media-touch-recovery",
+  "error": "请先导入 WinPlay 原有认证文件",
+  "createdAt": "2026-12-08T00:00:00.000Z"
+}
+```
+
+Automation should poll the control file until `ok` is present, then use `token` as `Authorization: Bearer <token>`.
+
 ```powershell
 $headers = @{ Authorization = 'Bearer <token>' }
 $body = @{ action = 'borrow-screen'; durationMs = 3000 } | ConvertTo-Json

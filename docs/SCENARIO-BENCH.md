@@ -1,6 +1,6 @@
 # WinPlay scenario bench
 
-The scenario bench is an opt-in L2 harness. It has a versioned JSON format, a virtual clock for deterministic replay, generation-scoped fault rules, and evidence output. It does not open a control port. A headless replay never opens Bluetooth, Wi-Fi, TCP, or UDP sockets.
+The scenario bench is an opt-in L2 harness. It has a versioned JSON format, a virtual clock for deterministic replay, generation-scoped fault rules, and evidence output. A headless replay does not open a control port, Bluetooth, Wi-Fi, TCP, or UDP sockets; a live scenario opens only a loopback Control API.
 
 ## Run a replay
 
@@ -24,6 +24,8 @@ Use `scenarios/schema/winplay-bench-v1.schema.json` as the editor schema. Runtim
 `replay` describes observed input events for deterministic local verification. A scenario without `replay` is intended for event-driven UI/manual execution. The same `ScenarioRunner` and `BenchController` serve both modes. `current`, `next`, or numeric generation selectors scope event matches and injected faults. `eventOrder` supports `generation: "any"` for cross-generation races.
 
 In a live `201-r4b-03` run, cancel the iPhone's network-join prompt while keeping its RFCOMM link alive, then click **Mark iPhone network join canceled**. This records `network.cancelled` and arms the one-time late-`0x4301` replay rule for the current generation.
+
+For unattended Windows execution, launch WinPlay with both `--winplay-bench-scenario <scenario.json>` and `--winplay-bench-control-file <control.json>`. The scenario starts without UI clicks, and the control endpoint file exposes `{port, token, url, statusUrl}` as soon as the loopback API is listening. See [`VEHICLE-REGRESSION.md`](VEHICLE-REGRESSION.md#live-strict-mode-and-control-api) for the endpoint file contract and failure format.
 
 ## Current example scenarios
 

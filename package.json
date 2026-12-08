@@ -61,6 +61,7 @@
       "src/wired/**",
       "src/main.cjs",
       "src/test-bench-launch.cjs",
+      "src/bench-control-file.cjs",
       "src/platform-support.cjs",
       "src/mac/**",
       "scripts/winplay-bench.cjs",

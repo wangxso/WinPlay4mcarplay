@@ -18,6 +18,37 @@ function parseTestBenchLaunch(argv) {
   return { profile, autoStart: args.includes('--winplay-bench-start') };
 }
 
+function benchArgumentValue(args, name) {
+  let value;
+  const prefix = `${name}=`;
+  for (let index = 0; index < args.length; index++) {
+    const argument = args[index];
+    let candidate;
+    if (argument === name) {
+      candidate = args[index + 1];
+      if (!candidate || candidate.startsWith('--')) throw new Error(`${name} requires a file path`);
+      index++;
+    } else if (argument.startsWith(prefix)) {
+      candidate = argument.slice(prefix.length);
+      if (!candidate) throw new Error(`${name} requires a file path`);
+    } else continue;
+    if (value !== undefined) throw new Error(`${name} may be specified only once`);
+    value = candidate;
+  }
+  return value;
+}
+
+function parseBenchAutomationLaunch(argv) {
+  const args = Array.isArray(argv) ? argv : [];
+  const controlFile = benchArgumentValue(args, '--winplay-bench-control-file');
+  const scenarioFile = benchArgumentValue(args, '--winplay-bench-scenario');
+  if (!controlFile && !scenarioFile) return null;
+  return {
+    ...(controlFile ? { controlFile } : {}),
+    ...(scenarioFile ? { scenarioFile } : {})
+  };
+}
+
 function applyTestBenchProfile(settings, profile) {
   if (!TEST_BENCH_PROFILES.includes(profile)) throw new Error('Invalid WinPlay test bench profile');
   const next = { ...settings, testBenchProfile: profile };
@@ -29,4 +60,4 @@ function applyTestBenchProfile(settings, profile) {
   return next;
 }
 
-module.exports = { TEST_BENCH_PROFILES, parseTestBenchLaunch, applyTestBenchProfile };
+module.exports = { TEST_BENCH_PROFILES, parseTestBenchLaunch, parseBenchAutomationLaunch, applyTestBenchProfile };

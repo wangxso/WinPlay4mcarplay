@@ -16,13 +16,18 @@ app.commandLine.appendSwitch('disable-features','HardwareMediaKeyHandling,MediaS
 const {resolveConnectionSettings,refreshLanParameters}=require('./connection-settings.cjs');
 const {chooseCloseBehavior,validateCloseBehavior}=require('./close-behavior.cjs');
 const {physicalDisplay,videoSize,dipVideoBounds,videoPresentationSize:fitVideoPresentation}=require('./display-settings.cjs');
-const {TEST_BENCH_PROFILES,parseTestBenchLaunch,applyTestBenchProfile}=require('./test-bench-launch.cjs');
+const {TEST_BENCH_PROFILES,parseTestBenchLaunch,parseBenchAutomationLaunch,applyTestBenchProfile}=require('./test-bench-launch.cjs');
+const {writeBenchControlFile,removeBenchControlFile}=require('./bench-control-file.cjs');
 const windowSelfTest=process.argv.includes('--window-self-test'),selfTest=windowSelfTest||process.argv.includes('--self-test'),strictConformanceFromArgs=process.argv.includes('--strict');
 const startupTestBench=parseTestBenchLaunch(process.argv);
+const startupBenchAutomation=parseBenchAutomationLaunch(process.argv);
 if(!selfTest&&!app.requestSingleInstanceLock()){app.quit();process.exit(0)}
 app.on('second-instance',(_event,commandLine)=>{try{const launch=parseTestBenchLaunch(commandLine);if(launch){applyTestBenchLaunch(launch);return}restoreMain()}catch(error){restoreMain();log('Compatibility bench: launcher failed',error.message,true)}});
 app.setName('WinPlay');app.setAppUserModelId('io.github.roylyl.winplay');app.setPath('userData',selfTest?fs.mkdtempSync(path.join(os.tmpdir(),'winplay-test-')):path.join(app.getPath('appData'),'WinPlay'));
 const root=path.resolve(__dirname,'..'),uiRoot=path.join(__dirname,'ui');
+const benchControlFilePath=startupBenchAutomation?.controlFile?path.resolve(startupBenchAutomation.controlFile):undefined;
+const startupBenchScenarioFile=startupBenchAutomation?.scenarioFile?path.resolve(startupBenchAutomation.scenarioFile):undefined;
+if(benchControlFilePath&&startupBenchScenarioFile&&benchControlFilePath===startupBenchScenarioFile)throw new Error('Bench control and scenario files must be different');
 const macPlayRuntime=process.platform==='darwin'?findMacPlayRuntime({root}):{available:false};
 let platform=platformSupport(process.platform,{macPlayRuntime});
 const resources=app.isPackaged?process.resourcesPath:path.join(root,'resources');
@@ -260,7 +265,25 @@ function scenarioDirectory(){return app.isPackaged?path.join(app.getAppPath(),'s
 function vehicleProfileList(){const {listVehicleProfiles}=require(path.join(engineRoot,'build/engine/vehicleProfiles.js'));return listVehicleProfiles()}
 function beginStrictRun(config){strictConformanceMonitor=null;strictRunProfileId='';strictRunObservationCount=0;strictRunReportPath='';pendingScreenRecoveryCheck=false;if(config.strictConformance!==true)return;const {getVehicleProfile}=require(path.join(engineRoot,'build/engine/vehicleProfiles.js'));const {StrictConformanceMonitor}=require(path.join(engineRoot,'build/engine/bench/conformance.js'));strictRunProfileId=config.testBenchProfile||'off';strictConformanceMonitor=new StrictConformanceMonitor(getVehicleProfile(strictRunProfileId),true);strictRunStartedAt=new Date().toISOString();strictRunStartedMonoNs=process.hrtime.bigint()}
 function finalizeStrictRun(reason='stopped'){if(!strictConformanceMonitor)return;const report={...strictConformanceMonitor.summary(),executionMode:'live-receiver',startedAt:strictRunStartedAt,endedAt:new Date().toISOString(),exitReason:reason,observationCount:strictRunObservationCount};const directory=path.join(dataDir,'bench-runs','strict');fs.mkdirSync(directory,{recursive:true});const stamp=new Date().toISOString().replace(/[:.]/g,'-');strictRunReportPath=path.join(directory,`${stamp}-${strictRunProfileId}.json`);fs.writeFileSync(strictRunReportPath,JSON.stringify(report,null,2)+'\n','utf8');strictConformanceMonitor=null;pendingScreenRecoveryCheck=false;send('strict-report',{report,path:strictRunReportPath});log('Strict Conformance 回归报告已写入',strictRunReportPath,true)}
-function closeScenarioControlApi(){if(scenarioBenchControlServer){scenarioBenchControlServer.close();scenarioBenchControlServer=undefined}scenarioBenchControlInfo=undefined}
+function closeScenarioControlApi(){
+ if(scenarioBenchControlServer){try{scenarioBenchControlServer.close()}catch(error){log('台架控制 API 关闭失败',error.message,true)}scenarioBenchControlServer=undefined}
+ scenarioBenchControlInfo=undefined;
+ if(benchControlFilePath){try{removeBenchControlFile(benchControlFilePath)}catch(error){log('台架控制端点文件清理失败',error.message,true)}}
+}
+function writeBenchControlFailure(error){
+ if(!benchControlFilePath)return;
+ const message=(error instanceof Error?error.message:String(error||'台架自动启动失败')).replace(/[\r\n]/g,' ').slice(0,512);
+ try{
+  writeBenchControlFile(benchControlFilePath,{
+   schema:'winplay-bench-control/v1',
+   ok:false,
+   pid:process.pid,
+   scenarioId:scenarioBenchScenario?.id??null,
+   error:message,
+   createdAt:new Date().toISOString()
+  });
+ }catch(writeError){log('台架控制端点失败文件写入失败',writeError.message,true)}
+}
 function controlLoopback(address){return address==='127.0.0.1'||address==='::1'||address==='::ffff:127.0.0.1'}
 function controlTokenMatches(value){const expected=Buffer.from(String(scenarioBenchControlInfo?.token||''));const received=Buffer.from(String(value||'').replace(/^Bearer\s+/i,''));return expected.length>0&&expected.length===received.length&&timingSafeEqual(expected,received)}
 function startScenarioControlApi(){
@@ -278,9 +301,32 @@ function startScenarioControlApi(){
   }catch(error){res.writeHead(400);res.end(JSON.stringify({ok:false,error:error instanceof Error?error.message:String(error)}))}
  });
  scenarioBenchControlServer=server;
- server.listen(0,'127.0.0.1',()=>{const address=server.address();if(!address||typeof address==='string')return;scenarioBenchControlInfo={url:`http://127.0.0.1:${address.port}/v1/control`,statusUrl:`http://127.0.0.1:${address.port}/v1/status`,token}});
- server.on('error',()=>closeScenarioControlApi());
- return new Promise((resolve,reject)=>{server.once('listening',()=>resolve(scenarioBenchControlInfo));server.once('error',reject)});
+ return new Promise((resolve,reject)=>{
+  let settled=false;
+  const fail=error=>{
+   if(settled){log('台架控制 API 异常',error?.message||String(error),true);closeScenarioControlApi();return}
+   settled=true;closeScenarioControlApi();reject(error);
+  };
+  server.once('error',fail);
+  server.once('listening',()=>{
+   const address=server.address();
+   if(!address||typeof address==='string'){fail(Error('台架控制 API 未获得有效端口'));return}
+   const info={port:address.port,url:`http://127.0.0.1:${address.port}/v1/control`,statusUrl:`http://127.0.0.1:${address.port}/v1/status`,token};
+   scenarioBenchControlInfo=info;
+   try{
+    if(benchControlFilePath)writeBenchControlFile(benchControlFilePath,{
+     schema:'winplay-bench-control/v1',
+     ok:true,
+     pid:process.pid,
+     ...info,
+     scenarioId:scenarioBenchScenario?.id??null,
+     createdAt:new Date().toISOString()
+    });
+   }catch(error){fail(error);return}
+   settled=true;resolve(info);
+  });
+  server.listen(0,'127.0.0.1');
+ });
 }
 async function executeScenarioControl(value){
  if(!scenarioBenchLiveStarted||!scenarioBenchController||(await scenarioBenchController.status()).state!=='running')throw Error('实时场景未运行');
@@ -320,6 +366,42 @@ async function executeScenarioControl(value){
 }
 function readBenchScenario(file){const value=JSON.parse(fs.readFileSync(file,'utf8'));const {validateScenario}=require(path.join(engineRoot,'build/engine/bench/scenario.js'));return validateScenario(value)}
 function createScenarioController(virtual=false){const {BenchController}=require(path.join(engineRoot,'build/engine/bench/scenarioRunner.js'));const clock=virtual?new (require(path.join(engineRoot,'build/engine/bench/clock.js')).VirtualBenchClock)():undefined;return new BenchController({clock,onEvent:event=>{send('scenario-bench-event',{event});if(Number.isInteger(event.generation))scenarioBenchGeneration=event.generation;if(['run.stopped','run.timeout'].includes(event.name))closeScenarioControlApi()},onTimeout:()=>scenarioBenchLiveStarted?stopScenarioReceiver():undefined,faultHooks:{action:(actionId,action,generation)=>command({command:'bench-install-action',actionId,action,generation}),release:(resource,generation)=>command({command:'bench-release-resource',resource,generation}),releaseAction:(actionId,resource,generation)=>command({command:'bench-release-action',actionId,resource,generation})}})}
+async function startLiveScenario(){
+ if(platform.receiverBackend!=='windows')throw Error('实时场景台架目前仅支持Windows原生接收端');
+ if(!scenarioBenchScenario)throw Error('请先加载一个 JSON 场景');
+ if(!authExists())throw Error('请先导入 WinPlay 原有认证文件');
+ if(settings.connectionType==='wired')throw Error('实时场景台架目前要求使用无线接收端；请切换到无线后重试');
+ if(running)throw Error('请先停止当前普通接收，再从台架场景启动');
+ scenarioBenchController=createScenarioController(false);
+ try{
+  scenarioBenchController.load(scenarioBenchScenario);
+  await scenarioBenchController.start({outputDir:path.join(dataDir,'bench-runs'),generation:1,mcarplayCandidateSha:process.env.MCARPLAY_CANDIDATE_SHA,enabledFlags:['ui-live','receiver-events']});scenarioBenchGeneration=1;
+  const controlApi=await startScenarioControlApi();scenarioBenchLiveStarted=true;
+  const controller=scenarioBenchController;
+  scenarioBenchReceiverStart=start({...settings,benchScenarioId:scenarioBenchScenario.id,benchScenarioIdentities:scenarioBenchScenario.receiverIdentitySets,benchScenarioProfiles:scenarioBenchScenario.networkProfiles}).catch(async error=>{
+   log('Scenario bench receiver failed to start',error.message,true);scenarioBenchLiveStarted=false;closeScenarioControlApi();writeBenchControlFailure(error);
+   await controller.fail('receiver failed to start: '+String(error?.code||error?.message||'unknown error')).catch(()=>{});
+   send('scenario-bench-error',{error:error?.message||'实时接收端启动失败'});
+  });
+  return {status:{...(await scenarioBenchController.status()),live:true},controlApi};
+ }catch(error){
+  scenarioBenchLiveStarted=false;
+  closeScenarioControlApi();
+  if(scenarioBenchController)await scenarioBenchController.stop().catch(()=>{});
+  throw error;
+ }
+}
+async function startAutomaticBenchScenario(file){
+ try{
+  scenarioBenchScenario=readBenchScenario(file);scenarioBenchController=null;
+  const started=await startLiveScenario();
+  log('Bench automation: live scenario started',JSON.stringify({scenarioId:scenarioBenchScenario.id,port:started.controlApi?.port||0,controlFileProvided:!!benchControlFilePath}),true);
+ }catch(error){
+  log('Bench automation: live scenario failed',error.message,true);
+  send('scenario-bench-error',{error:error?.message||'台架场景自动启动失败'});
+  writeBenchControlFailure(error);
+ }
+}
 function listBenchScenarios(){const directory=scenarioDirectory();return fs.readdirSync(directory,{withFileTypes:true}).filter(entry=>entry.isFile()&&entry.name.endsWith('.json')).map(entry=>{try{const value=JSON.parse(fs.readFileSync(path.join(directory,entry.name),'utf8'));return {id:value.id,label:value.id,file:entry.name}}catch{return null}}).filter(Boolean)}
 let sessionEstablished=false,reconnectConfig,retiringReceiver;
 function retire(proc){const retirement={proc,promise:retireReceiver(proc).then(()=>true,error=>{log('接收进程退出失败',error.message);return false})};retiringReceiver=retirement;return retirement.promise}
@@ -597,21 +679,7 @@ ipcMain.handle('call',async(event,op,arg)=>{checkSender(event);refreshPlatformBa
   const status=await scenarioBenchController.status();return {ok:true,status,evidence};
  }
  case 'bench-start-live':{
-  if(platform.receiverBackend!=='windows')throw Error('实时场景台架目前仅支持Windows原生接收端');
-  if(!scenarioBenchScenario)throw Error('请先加载一个 JSON 场景');
-  if(!authExists())throw Error('请先导入 WinPlay 原有认证文件');
-  if(settings.connectionType==='wired')throw Error('实时场景台架目前要求使用无线接收端；请切换到无线后重试');
-  if(running)throw Error('请先停止当前普通接收，再从台架场景启动');
-  scenarioBenchController=createScenarioController(false);scenarioBenchController.load(scenarioBenchScenario);
-  await scenarioBenchController.start({outputDir:path.join(dataDir,'bench-runs'),generation:1,mcarplayCandidateSha:process.env.MCARPLAY_CANDIDATE_SHA,enabledFlags:['ui-live','receiver-events']});scenarioBenchGeneration=1;
-  const controlApi=await startScenarioControlApi();scenarioBenchLiveStarted=true;
-  const controller=scenarioBenchController;
-  scenarioBenchReceiverStart=start({...settings,benchScenarioId:scenarioBenchScenario.id,benchScenarioIdentities:scenarioBenchScenario.receiverIdentitySets,benchScenarioProfiles:scenarioBenchScenario.networkProfiles}).catch(async error=>{
-   log('Scenario bench receiver failed to start',error.message,true);scenarioBenchLiveStarted=false;closeScenarioControlApi();
-   await controller.fail('receiver failed to start: '+String(error?.code||error?.message||'unknown error')).catch(()=>{});
-   send('scenario-bench-error',{error:error?.message||'实时接收端启动失败'});
-  });
-  return {ok:true,status:{...(await scenarioBenchController.status()),live:true},controlApi}
+  return {ok:true,...await startLiveScenario()}
  }
  case 'bench-trigger-step':if(!scenarioBenchController)throw Error('台架场景尚未启动');await scenarioBenchController.trigger(String(arg?.stepId||''));return {ok:true,status:await scenarioBenchController.status()};
  case 'bench-status':return {ok:true,scenario:scenarioBenchScenario?{id:scenarioBenchScenario.id,steps:scenarioBenchScenario.steps.map(step=>({id:step.id,manual:step.manual===true,when:step.when.event})),hasReplay:!!scenarioBenchScenario.replay}:null,status:scenarioBenchController?{...(await scenarioBenchController.status()),live:scenarioBenchLiveStarted}:null};
@@ -673,8 +741,56 @@ ipcMain.handle('call',async(event,op,arg)=>{checkSender(event);refreshPlatformBa
  default:throw new Error('未知操作');}}catch(e){return {ok:false,error:e.message,...(e.code==='physical-pixels-unavailable'?{code:e.code}:{})}}});
 const testInputs=[];
 ipcMain.on('input',(event,msg)=>{checkSender(event);if(msg?.command==='screen-recovery-image'){if(strictConformanceMonitor){const sampledPixels=Math.max(0,Math.min(256,Number(msg.sampledPixels)||0)),nonBlackPixels=Math.max(0,Math.min(sampledPixels,Number(msg.nonBlackPixels)||0)),source=String(msg.source||'unknown').slice(0,120),conforms=msg.nonBlack===true&&sampledPixels>0&&nonBlackPixels>0,observation={name:'screen.recovery.image',atMs:strictRunStartedMonoNs?Number(process.hrtime.bigint()-strictRunStartedMonoNs)/1e6:undefined,attributes:{nonBlack:conforms,nonBlackPixels,sampledPixels,source}};strictRunObservationCount++;strictConformanceMonitor.observe(observation);send('strict-conformance-event',{event:observation,summary:strictConformanceMonitor.summary()})}return}if(selfTest&&msg.command==='touch')testInputs.push(msg);const allowed=['touch','media','seek','mic','video-ack','video-recover','request-keyframe'];if(allowed.includes(msg.command))command(msg);if(msg?.command==='siri')command({command:'siri'});if(msg?.command==='knob'){const steps=Number(msg.steps);if(msg.action==='rotate'&&Number.isInteger(steps)&&steps!==0&&Math.abs(steps)<=12)command({command:'knob',action:'rotate',steps});if(msg.action==='press'&&typeof msg.down==='boolean')command({command:'knob',action:'press',down:msg.down})}if((msg.command==='mbux-take-main-screen'||msg.command==='mbux-request-ui')&&running&&settings.testBenchProfile==='mbux-main-screen')command({command:msg.command,strict:settings.testBenchStrictMbux!==false});if(msg.command==='decoded'){stats.decodedFps=msg.fps;stats.decodedWidth=msg.width;stats.decodedHeight=msg.height;if(engine?.connectionConfig?.testBenchProfile==='chery-149'&&Number.isInteger(msg.width)&&Number.isInteger(msg.height)&&msg.width>0&&msg.height>0){const signature=msg.width+'x'+msg.height;if(signature!==cheryLastLoggedFrameSize){cheryLastLoggedFrameSize=signature;const observation={width:msg.width,height:msg.height};send('bench-video-size',observation);log('Compatibility bench: Chery decoded AirPlay size',JSON.stringify({sourceCanvas:'1920x720',decodedAirPlay:signature,receiverCanvas:'1920x720',stretch:true}),true)}}send('metrics',stats)}if(msg.command==='video-size'&&video&&!video.isDestroyed()&&Number.isInteger(msg.width)&&Number.isInteger(msg.height)&&msg.width>=1&&msg.height>=1&&msg.width<=16384&&msg.height<=16384){video.videoAspectRatio=msg.width/msg.height;if(!videoPixelSize?.strictPixels){alignVideoContent(video)}}if(msg.command==='video-visible'&&video&&!video.isDestroyed()){if(!videoDecoded&&engine?.selectedUsb&&settings.lastUsb!==engine.selectedUsb){settings.lastUsb=engine.selectedUsb;try{save()}catch(error){log('连接诊断：偏好保存失败',error.message,true)}}videoDecoded=true;if((!selfTest||windowSelfTest)&&videoSized&&!videoHidden){video.show();video.focus()}}if(msg.command==='video-minimize'&&video&&!video.isDestroyed())minimizeVideo();if(msg.command==='video-close'&&video&&!video.isDestroyed())video.close();if(msg.command==='video-recovery')log('视频解码恢复',String(msg.reason).slice(0,200));if(msg.command==='decode-error'){log('视频解码失败',msg.reason);stop()}if(msg.command==='audio-diagnostic')log('音频运行统计',String(msg.reason).slice(0,800));if(msg.command==='audio-error')log('音频处理需要检查',String(msg.reason).slice(0,200))});
-app.on('before-quit',()=>{closing=true;clearTimeout(updateStartupTimer);clearInterval(updateIntervalTimer);clearInterval(usbMonitor);stop();systemMedia?.close();tray?.destroy();tray=undefined;flushDiagnostics()});
-app.whenReady().then(async()=>{fs.mkdirSync(dataDir,{recursive:true});load();if(normalizePlatformSettings())save();refreshPlatformBackend();if(strictConformanceFromArgs){settings.strictConformance=true;save()}if(startupTestBench){selectTestBenchProfile(startupTestBench.profile)}await refreshDisplayCapabilities();if(windowSelfTest){runWindowSelfTest().catch(error=>{fs.mkdirSync(validationDir,{recursive:true});fs.writeFileSync(path.join(validationDir,'window-failure.txt'),error.stack);closing=true;app.exit(1)});return}if(selfTest)settings.language='zh-Hans';updates=new Updates({version:app.getVersion(),dataDir,onChange:value=>send('updates',{updates:value})});nativeTheme.themeSource=settings.theme;session.defaultSession.setPermissionRequestHandler((wc,permission,cb)=>cb(wc.id===main?.webContents.id&&permission==='media'));session.defaultSession.setPermissionCheckHandler((wc,permission)=>wc?.id===main?.webContents.id&&permission==='media');nativeTheme.on('updated',()=>send('appearance',{dark:nativeTheme.shouldUseDarkColors}));const displayChanged=()=>{++nativeMonitorEpoch;nativeMonitors=[];clearTimeout(videoSizingTimer);videoSizingTimer=setTimeout(async()=>{try{await refreshDisplayCapabilities();if(!video||video.isDestroyed())return;const target=screen.getAllDisplays().find(d=>d.id===videoDisplayId);if(!target)throw Error('显示器已断开');videoPixelSize=videoPresentationSize(pendingVideoSettings||settings,target,displayPixels(target));video.setBounds(dipVideoBounds(target,videoPixelSize));setVideoPixels()}catch(e){log('显示器配置已变化',e.message);stop()}},200)};screen.on('display-metrics-changed',displayChanged);screen.on('display-added',displayChanged);screen.on('display-removed',()=>{if(video&&!video.isDestroyed()&&!screen.getAllDisplays().some(d=>d.id===videoDisplayId)){log('显示器已断开，请重新选择显示位置');stop()}displayChanged()});createMain();createTray();if(platform.receiverBackend==='macplay')app.dock?.setIcon(appIcon);if(platform.receiverBackend==='windows'&&!selfTest){usbMonitor=setInterval(checkAutomaticUsb,3500);usbMonitor.unref()}if(platform.receiverBackend==='windows'&&!selfTest)main.webContents.once('did-finish-load',startUpdateChecks);if(platform.receiverBackend==='windows'&&startupTestBench?.autoStart)main.webContents.once('did-finish-load',()=>start({...settings}).catch(error=>log('Compatibility bench: automatic start failed',error.message,true)));if(platform.receiverBackend==='windows')systemMedia=new SystemMedia(path.join(app.isPackaged?path.join(resources,'native'):path.join(root,'build/native'),'WinPlay.Media.exe'),m=>{if(['media','seek'].includes(m.command))command(m)},reason=>log('系统媒体同步失败',reason,true));if(selfTest)main.webContents.once('did-finish-load',()=>runSelfTest().catch(e=>{fs.mkdirSync(validationDir,{recursive:true});fs.writeFileSync(path.join(validationDir,'electron-failure.txt'),e.stack);app.exit(1)}))});
+app.on('before-quit',()=>{closing=true;clearTimeout(updateStartupTimer);clearInterval(updateIntervalTimer);clearInterval(usbMonitor);stop();closeScenarioControlApi();systemMedia?.close();tray?.destroy();tray=undefined;flushDiagnostics()});
+app.whenReady().then(async()=>{
+ fs.mkdirSync(dataDir,{recursive:true});
+ load();
+ if(normalizePlatformSettings())save();
+ refreshPlatformBackend();
+ if(benchControlFilePath){try{removeBenchControlFile(benchControlFilePath)}catch(error){log('台架控制端点旧文件清理失败',error.message,true)}}
+ if(strictConformanceFromArgs){settings.strictConformance=true;save()}
+ if(startupTestBench){selectTestBenchProfile(startupTestBench.profile)}
+ await refreshDisplayCapabilities();
+ if(windowSelfTest){
+  runWindowSelfTest().catch(error=>{fs.mkdirSync(validationDir,{recursive:true});fs.writeFileSync(path.join(validationDir,'window-failure.txt'),error.stack);closing=true;app.exit(1)});
+  return;
+ }
+ if(selfTest)settings.language='zh-Hans';
+ updates=new Updates({version:app.getVersion(),dataDir,onChange:value=>send('updates',{updates:value})});
+ nativeTheme.themeSource=settings.theme;
+ session.defaultSession.setPermissionRequestHandler((wc,permission,cb)=>cb(wc.id===main?.webContents.id&&permission==='media'));
+ session.defaultSession.setPermissionCheckHandler((wc,permission)=>wc?.id===main?.webContents.id&&permission==='media');
+ nativeTheme.on('updated',()=>send('appearance',{dark:nativeTheme.shouldUseDarkColors}));
+ const displayChanged=()=>{
+  ++nativeMonitorEpoch;nativeMonitors=[];clearTimeout(videoSizingTimer);
+  videoSizingTimer=setTimeout(async()=>{
+   try{
+    await refreshDisplayCapabilities();
+    if(!video||video.isDestroyed())return;
+    const target=screen.getAllDisplays().find(d=>d.id===videoDisplayId);
+    if(!target)throw Error('显示器已断开');
+    videoPixelSize=videoPresentationSize(pendingVideoSettings||settings,target,displayPixels(target));
+    video.setBounds(dipVideoBounds(target,videoPixelSize));
+    setVideoPixels();
+   }catch(error){log('显示器配置已变化',error.message);stop()}
+  },200);
+ };
+ screen.on('display-metrics-changed',displayChanged);
+ screen.on('display-added',displayChanged);
+ screen.on('display-removed',()=>{
+  if(video&&!video.isDestroyed()&&!screen.getAllDisplays().some(d=>d.id===videoDisplayId)){log('显示器已断开，请重新选择显示位置');stop()}
+  displayChanged();
+ });
+ createMain();
+ createTray();
+ if(platform.receiverBackend==='macplay')app.dock?.setIcon(appIcon);
+ if(platform.receiverBackend==='windows'&&!selfTest){usbMonitor=setInterval(checkAutomaticUsb,3500);usbMonitor.unref()}
+ if(platform.receiverBackend==='windows'&&!selfTest)main.webContents.once('did-finish-load',startUpdateChecks);
+ if(platform.receiverBackend==='windows'&&startupTestBench?.autoStart&&!startupBenchScenarioFile)main.webContents.once('did-finish-load',()=>start({...settings}).catch(error=>log('Compatibility bench: automatic start failed',error.message,true)));
+ if(startupBenchScenarioFile&&!selfTest)main.webContents.once('did-finish-load',()=>void startAutomaticBenchScenario(startupBenchScenarioFile));
+ if(platform.receiverBackend==='windows')systemMedia=new SystemMedia(path.join(app.isPackaged?path.join(resources,'native'):path.join(root,'build/native'),'WinPlay.Media.exe'),m=>{if(['media','seek'].includes(m.command))command(m)},reason=>log('系统媒体同步失败',reason,true));
+ if(selfTest)main.webContents.once('did-finish-load',()=>runSelfTest().catch(error=>{fs.mkdirSync(validationDir,{recursive:true});fs.writeFileSync(path.join(validationDir,'electron-failure.txt'),error.stack);app.exit(1)}));
+});
 app.on('activate',()=>{if(closing)return;if(main&&!main.isDestroyed())restoreMain();else createMain()});
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function runWindowSelfTest(){
