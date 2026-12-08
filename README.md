@@ -131,6 +131,8 @@ npm start
 
 打包时执行`npm run dist`。如需随安装包提供配套认证材料，将有权使用的文件放入`resources/authentication`。安装包生成在`dist`，项目的[导出脚本](scripts/export-installer.ps1)会将其复制到桌面，再卸载本机已有的WinPlay并保留用户数据。
 
+macOS开发与界面调试可复用MacPlay接收管线：执行`npm run macplay:fetch`，再运行`npm run build:engine`与`npm start`。实时接收由MacPlay运行库完成，CarPlay画面使用其原生窗口；无线SSID读取仍受macOS定位权限限制。详见[macOS与MacPlay后端](docs/MACOS.md)。
+
 只修改README或发行说明时，可以直接发布文档。源码目录按实现分为`src/engine`、`src/wired`、`src/ui`及`native`。 [1.3.0版本说明](docs/RELEASE-1.3.0.md)
 
 ## 来源与许可

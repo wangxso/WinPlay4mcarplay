@@ -2,10 +2,10 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {resolveNetworkSelection}=require('../src/network-selection.cjs');
 const source=fs.readFileSync(require.resolve('../src/main.cjs'),'utf8');
 const block=source.slice(source.indexOf("case 'read-current-network':")+"case 'read-current-network':".length,source.indexOf("case 'check-updates':"));
-const run=new (Object.getPrototypeOf(async()=>{}).constructor)('arg','settings','require','readCurrentNetwork',block);
+const run=new (Object.getPrototypeOf(async()=>{}).constructor)('arg','settings','platform','require','readCurrentNetwork',block);
 function fixture(items,recommended,name=''){
  const reads=[],queries=[],snapshot={items,recommended:{lan:recommended},queryFailed:false};
- return {reads,queries,run:()=>run({mode:'lan'},{lanNetworkInterface:name},()=>({resolveNetworkSelection,listNetworks:async options=>{queries.push(options);return snapshot}}),async(mode,options)=>{reads.push({mode,options});return {ok:true}})};
+ return {reads,queries,run:()=>run({mode:'lan'},{lanNetworkInterface:name},{receiverSupported:true,receiverBackend:'windows'},()=>({resolveNetworkSelection,listNetworks:async options=>{queries.push(options);return snapshot}}),async(mode,options)=>{reads.push({mode,options});return {ok:true}})};
 }
 test('automatic credentials use the same recommended Wi-Fi as the receiver',async()=>{
  const r=fixture([{name:'Wi-Fi A',wireless:true,lan:true,ready:true},{name:'Wi-Fi B',wireless:true,lan:true,ready:true}],'Wi-Fi B');

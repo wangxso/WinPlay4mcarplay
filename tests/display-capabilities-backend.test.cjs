@@ -1,8 +1,10 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync(require.resolve('../src/main.cjs'),'utf8');
-function fixture(){
+function fixture({convert = true} = {}){
  const displays=[{id:1,label:'Display',bounds:{x:0,y:0,width:1280,height:720},scaleFactor:1.5,internal:true}];
- const writes=[],events=[],context={physicalDisplay:require('../src/display-settings.cjs').physicalDisplay,screen:{getAllDisplays:()=>displays,getPrimaryDisplay:()=>displays[0],dipToScreenRect:(_,r)=>({x:r.x,y:r.y,width:r.width*1.5,height:r.height*1.5})},selectedDisplay:()=>displays[0],settings:{strictPixels:true,fullScreen:true,width:1280,height:720},nativeMonitors:[],save:value=>writes.push(value),log(){},send:(...args)=>events.push(args),async refreshNativeMonitors(){throw Error('monitors unavailable')}};
+ const screen={getAllDisplays:()=>displays,getPrimaryDisplay:()=>displays[0]};
+ if(convert) screen.dipToScreenRect=(_,r)=>({x:r.x,y:r.y,width:r.width*1.5,height:r.height*1.5});
+ const writes=[],events=[],context={physicalDisplay:require('../src/display-settings.cjs').physicalDisplay,screen,selectedDisplay:()=>displays[0],settings:{strictPixels:true,fullScreen:true,width:1280,height:720},nativeMonitors:[],save:value=>writes.push(value),log(){},send:(...args)=>events.push(args),async refreshNativeMonitors(){throw Error('monitors unavailable')}};
  vm.createContext(context);vm.runInContext(source.slice(source.indexOf('function displayPixels'),source.indexOf('function setVideoPixels')),context);return {context,writes,events};
 }
 test('failed query returns usable displays, clears precise modes and never labels estimates as physical pixels',async()=>{
@@ -20,4 +22,9 @@ test('a successful refresh restores availability without automatically reenablin
 test('a superseded enable request cannot normalize settings or publish a stale capability event',async()=>{
  const r=fixture();const result=await r.context.refreshDisplayCapabilities(()=>false);
  assert.equal(result,undefined);assert.equal(r.writes.length,0);assert.equal(r.events.length,0);
+});
+test('platforms without Win32 display conversion use bounded DIP estimates',async()=>{
+ const r=fixture({convert:false});const result=await r.context.refreshDisplayCapabilities();
+ assert.equal(result.ok,true);assert.equal(result.items[0].width,1920);assert.equal(result.items[0].height,1080);
+ assert.equal(result.items[0].physicalPixelsAvailable,false);assert.equal(result.settings.strictPixels,false);assert.equal(result.settings.fullScreen,false);
 });

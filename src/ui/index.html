@@ -25,6 +25,11 @@
 <div class="settings-content">
 <section id="connection" class="page">
   <header><h1 data-i18n="连接">连接</h1></header>
+  <div id="platform-notice" class="card platform-notice" role="status" hidden>
+    <strong data-i18n="当前平台仅支持界面与离线台架">当前平台仅支持界面与离线台架</strong>
+    <p class="caption" data-i18n="未找到可用MacPlay运行时；请安装MacPlay（1.2.4或更高版本），或执行npm run macplay:fetch。">未找到可用MacPlay运行时；请安装MacPlay（1.2.4或更高版本），或执行npm run macplay:fetch。</p>
+    <div class="actions"><button id="open-macplay" data-i18n="打开MacPlay">打开MacPlay</button></div>
+  </div>
   <h2 class="section-title" data-i18n="接收端">接收端</h2>
   <div class="card">
     <div class="setting-row"><span data-i18n="状态">状态</span><span id="status" class="value" data-i18n="准备连接">准备连接</span></div>

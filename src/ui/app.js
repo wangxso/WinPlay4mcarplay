@@ -4,7 +4,9 @@ let config,running=false,toastTimer,artUrl='',playing={},locale='zh-CN',updateSt
 const logs=[],pendingSaves=new Set(),networkEdits=new Map();
 let networkInfo=null,networkBusy=false,benchLastResult='',benchVideoObservation=null,benchEvents=[],vehicleProfiles=[];
 let scenarioBenchScenario=null,scenarioBenchEvents=[],scenarioBenchStatus={},scenarioBenchLive=false,scenarioBenchControlApi=null;
+let platformInfo={receiverSupported:true,features:{}};
 const t=source=>WinPlayI18n.translate(source,config?.language||'system',locale);
+function receiverPlatformSupported(){return platformInfo.receiverSupported!==false}
 function formatText(source,values={}){return t(source).replace(/\{(\w+)\}/g,(_,key)=>String(values[key]??''))}
 function resultDetail(source){return source.split('；').map(t).join(WinPlayI18n.resolveLanguage(config?.language||'system',locale)==='en'?'; ':'；')}
 function text(id,source,values){const node=$(id);node.dataset.i18n=source;node._translationValues=values;node._resultDetail=undefined;node.textContent=formatText(source,values)}
@@ -31,23 +33,29 @@ function renderWired(info={}){
 }
 function connectionFields(){
   const isWired=config.connectionType==='wired';
+  const macPlay=typeof platformInfo!=='undefined'&&platformInfo?.receiverBackend==='macplay';
   $('wired-mode').setAttribute('aria-pressed',String(isWired));
   $('wireless-mode').setAttribute('aria-pressed',String(!isWired));
   $('wired-phone').hidden=!isWired;
   $('wireless-phone').hidden=isWired;
   $('wireless-fields').hidden=isWired;
-  text('connection-help',isWired?'通过USB数据线连接，无需填写Wi-Fi信息。':'通过蓝牙配对后使用Wi-Fi连接。');
-  if(!running&&!lastReceiverStatus)text('status-detail',isWired?'用数据线连接并解锁iPhone，首次连接时在手机上确认信任。':'配置无线网络后启动接收。');
+  text('connection-help',macPlay?(isWired?'通过MacPlay接收管线连接USB数据线，无需填写Wi-Fi信息。':'通过蓝牙配对后使用Mac与iPhone共用的Wi-Fi连接。'):(isWired?'通过USB数据线连接，无需填写Wi-Fi信息。':'通过蓝牙配对后使用Wi-Fi连接。'));
+  if(!running&&!lastReceiverStatus)text('status-detail',macPlay?(isWired?'用数据线连接并解锁iPhone，首次连接时在手机上确认信任。':'选择局域网并配置Wi-Fi后启动MacPlay接收管线。'):(isWired?'用数据线连接并解锁iPhone，首次连接时在手机上确认信任。':'配置无线网络后启动接收。'));
 }
 async function refreshConnection(){
+  if(!receiverPlatformSupported()){
+    networkInfo={mode:config.wirelessMode,selection:{ok:false,code:'PLATFORM_UNSUPPORTED'}};
+    renderNetwork();
+    return;
+  }
   if(config.connectionType==='wired'){const reply=await call('wired-devices');if(reply.ok)renderWired(reply.wired);}
   else await Promise.all([networks(),bluetooth()]);
 }
 function wirelessFields(){
-  const lan=config.wirelessMode==='lan';$('wirelessMode').value=config.wirelessMode||'hotspot';
-  text('wireless-help',lan?'Windows与iPhone连接同一路由器，电脑可使用Wi-Fi或网线，并完成蓝牙配对。访客网络、客户端隔离和企业认证可能阻止连接。':'在Windows设置中开启移动热点，点击“读取当前网络和密码”，并完成iPhone蓝牙配对。信道0表示自动。');
+  const lan=config.wirelessMode==='lan',macPlay=typeof platformInfo!=='undefined'&&platformInfo?.receiverBackend==='macplay';$('wirelessMode').value=config.wirelessMode||'hotspot';
+  text('wireless-help',macPlay?'macOS使用MacPlay接收管线。选择现有局域网并填写iPhone所用Wi-Fi的名称、密码和信道；首次配对请在系统蓝牙设置中完成。':lan?'Windows与iPhone连接同一路由器，电脑可使用Wi-Fi或网线，并完成蓝牙配对。访客网络、客户端隔离和企业认证可能阻止连接。':'在Windows设置中开启移动热点，点击“读取当前网络和密码”，并完成iPhone蓝牙配对。信道0表示自动。');
   text('hotspot-settings',lan?'打开定位设置':'打开移动热点');$('lan-bssid').hidden=!lan;
-  text('ssid-label',lan?'局域网Wi-Fi名称（SSID）':'本机热点名称');text('password-label',lan?'局域网Wi-Fi共享密码':'本机热点密码');
+  text('ssid-label',macPlay?'Mac与iPhone共用的Wi-Fi名称（SSID）':lan?'局域网Wi-Fi名称（SSID）':'本机热点名称');text('password-label',lan?'Wi-Fi共享密码':'本机热点密码');
   $('ssid').dataset.i18nPlaceholder=lan?'两端共用的Wi-Fi名称':'Windows移动热点名称';$('ssid').placeholder=t($('ssid').dataset.i18nPlaceholder);
   $('read-network').disabled=networkReadBusy;
   $('channel').min=lan?'1':'0';
@@ -65,10 +73,49 @@ function renderNetwork(){
     return;
   }
   const code=info.code;
+  if(code==='PLATFORM_UNSUPPORTED'){
+    text('network-status','当前平台不支持接收');
+    text('network-help','macOS暂不支持CarPlay接收');
+    action.hidden=false;action.dataset.operation='settings-network';text('network-action','打开网络设置');
+    $('hotspot-settings').hidden=true;
+    return;
+  }
   text('network-status',code==='HOTSPOT_OFF'?'请先开启移动热点':code==='HOTSPOT_TRANSITION'?'移动热点正在启动':'网络尚未就绪');
   text('network-help',code==='LAN_NOT_READY'?(manual?'所选网卡当前不可用，可点击“恢复自动选择”，或先连接Wi-Fi/插入网线再重新检测。':'请先让电脑连接Wi-Fi或插入网线，再点击“重新检测”。'):code==='HOTSPOT_OFF'?'请在Windows设置中开启移动热点，回到WinPlay后会重新检测，无需手动选择共享网卡。':info.error||'暂时无法读取网络状态，请点击“重新检测”。');
   action.hidden=false;action.dataset.operation=mode==='hotspot'?'settings-hotspot':'settings-network';text('network-action',mode==='hotspot'?'打开移动热点':'打开网络设置');
   $('hotspot-settings').hidden=mode==='hotspot';
+}
+function applyPlatformSupport(info){
+  platformInfo=info||platformInfo;
+  if(receiverPlatformSupported()){
+    $('platform-notice').hidden=true;
+    if(platformInfo.receiverBackend==='macplay')applyMacPlayControls();
+    return;
+  }
+  $('platform-notice').hidden=false;
+  text('start','当前平台不支持接收');$('start').disabled=true;
+  text('status','当前平台不支持接收');text('status-detail','macOS可查看显示与音频设置、运行离线台架；实时CarPlay接收请使用MacPlay。');
+  text('side-status','当前平台不支持接收');
+  text('connection-help','macOS可查看显示与音频设置、运行离线台架；实时CarPlay接收请使用MacPlay。');
+  text('wireless-help','macOS可查看显示与音频设置、运行离线台架；实时CarPlay接收请使用MacPlay。');
+  text('wired-status','macOS不支持USB CarPlay');
+  selected($('targetBluetooth'),[],'','macOS蓝牙桥接不可用');
+  for(const id of ['wired-mode','wireless-mode','targetBluetooth','refresh-bt','autoStartUsb','autoReconnect','wirelessMode','ssid','password','channel','networkInterface','lanAccessPointMac','read-network','refresh-network','network-auto','hotspot-settings'])$(id).disabled=true;
+  networkInfo={mode:config.wirelessMode,selection:{ok:false,code:'PLATFORM_UNSUPPORTED'}};networkBusy=false;renderNetwork();
+}
+function applyMacPlayControls(){
+  const hotspot=$('wirelessMode')?.querySelector?.('option[value="hotspot"]');
+  if(hotspot)hotspot.disabled=true;
+  if(config.wirelessMode!=='lan')config.wirelessMode='lan';
+  $('wirelessMode').value='lan';
+  text('connection-help','通过蓝牙配对后使用Mac与iPhone共用的Wi-Fi连接。');
+  text('wireless-help','macOS使用MacPlay接收管线。选择现有局域网并填写iPhone所用Wi-Fi的名称、密码和信道；首次配对请在系统蓝牙设置中完成。');
+  text('ssid-label','Mac与iPhone共用的Wi-Fi名称（SSID）');
+  text('password-label','Wi-Fi共享密码');
+  $('ssid').dataset.i18nPlaceholder='两端共用的Wi-Fi名称';
+  $('ssid').placeholder=t($('ssid').dataset.i18nPlaceholder);
+  $('hotspot-settings').hidden=false;
+  text('hotspot-settings','打开定位设置');
 }
 function state(active){running=active;$('running-actions').hidden=!active;$('show-video').disabled=true;text('start',active?'应用并重新连接':'启动接收');if(!active)$('fps-fallback').hidden=true;text('side-status',active?'接收中':'未连接');$('side-dot').classList.toggle('connected',active);if(config)renderBench()}
 function selected(select,items,value,empty){
@@ -318,7 +365,7 @@ winplay.on(message=>{
   if(message.type==='now-playing')metadata(message.state,message.artChanged);if(message.type==='position')position(message.positionMs);window.winplayAudio?.handle(message);
 });
 (async()=>{
-  const r=await call('state');if(!r.ok)return;config=r.settings;config.language=config.language||'system';locale=r.locale||navigator.language;resolutionChoice=config.resolutionMode;updateState=r.updates||{};theme(r.dark);state(r.running);$('show-video').disabled=!(r.running&&r.stats?.decodedWidth);$('version').textContent=$('about-version').textContent=r.version;literal('architecture',r.architecture||'x64');
+  const r=await call('state');if(!r.ok)return;config=r.settings;config.language=config.language||'system';locale=r.locale||navigator.language;resolutionChoice=config.resolutionMode;updateState=r.updates||{};platformInfo=r.platform||platformInfo;theme(r.dark);state(r.running);$('show-video').disabled=!(r.running&&r.stats?.decodedWidth);$('version').textContent=$('about-version').textContent=r.version;literal('architecture',r.architecture||'x64');
   await loadScenarioChoices();await loadVehicleProfiles();const scenarioState=await call('bench-status');if(scenarioState.ok){scenarioBenchScenario=scenarioState.scenario;scenarioBenchStatus=scenarioState.status||{};renderScenarioBench()}
   connectionFields();renderWired(r.wired);benchVideoObservation=r.settings.testBenchProfile==='chery-149'&&r.stats?.decodedWidth?{width:r.stats.decodedWidth,height:r.stats.decodedHeight}:null;benchLastResult=[...(r.diagnostics||[])].reverse().find(item=>String(item.status||'').startsWith('兼容性台架：'))?.status||'';renderBench();
   const changeConnectionType=async mode=>{
@@ -374,8 +421,8 @@ winplay.on(message=>{
   $('scenario-bench-evidence').onclick=()=>call('bench-open-evidence');
   $('autoReconnect').checked=config.autoReconnect===true;$('autoReconnect').onchange=()=>save('autoReconnect',$('autoReconnect').checked);
   $('refresh-status').onclick=async()=>{const value=await call('state');if(value.ok){text('auth-status',value.auth?'文件已就绪，等待iPhone验证':'缺少文件');logs.length=0;for(const item of value.diagnostics||[])logs.push(diagnosticLine(item));renderLogs();updateState=value.updates||updateState;renderUpdates()}};
-  $('hotspot-settings').onclick=()=>call(config.wirelessMode==='lan'?'settings-location':'settings-hotspot');$('bluetooth-settings').onclick=()=>call('settings-bluetooth');$('refresh-bt').onclick=bluetooth;$('refresh-network').onclick=networks;$('refresh-displays').onclick=displays;$('refresh-audio').onclick=()=>audioDevices(true);
-  $('import-auth').onclick=async()=>{const value=await winplay.call('import-auth');if(value.ok){text('auth-status','认证文件已更新');result('auth-result','认证材料已用Windows DPAPI保护保存')}else result('auth-result',value.error)};
+  $('hotspot-settings').onclick=()=>call(config.wirelessMode==='lan'?'settings-location':'settings-hotspot');$('bluetooth-settings').onclick=()=>call('settings-bluetooth');$('open-macplay').onclick=()=>call('open-macplay');$('refresh-bt').onclick=bluetooth;$('refresh-network').onclick=networks;$('refresh-displays').onclick=displays;$('refresh-audio').onclick=()=>audioDevices(true);
+  $('import-auth').onclick=async()=>{const value=await winplay.call('import-auth');if(value.ok){text('auth-status','认证文件已更新');result('auth-result',platformInfo.receiverBackend==='macplay'?'认证材料已保存到MacPlay接收目录':'认证材料已用Windows DPAPI保护保存')}else result('auth-result',value.error)};
   $('export-diagnostics').onclick=async()=>{const value=await winplay.call('export-diagnostics');result('log-result',value.ok?'日志已导出':value.error)};
   $('project-home').onclick=()=>call('open-project');$('release-notes').onclick=()=>call('open-release');$('download-update').onclick=()=>call('download-update');
   $('check-updates').onclick=async()=>{$('check-updates').disabled=true;text('check-updates','正在检查更新…');try{const value=await winplay.call('check-updates');if(value.updates)updateState=value.updates;else if(!value.ok)updateState={...updateState,checking:false,status:'检查更新失败',detail:value.error}}finally{renderUpdates()}};
@@ -405,5 +452,5 @@ winplay.on(message=>{
   };
   $('collapse-sidebar').onclick=()=>document.body.classList.toggle('sidebar-collapsed');const resizer=$('sidebar-resizer');resizer.onpointerdown=e=>{resizer.setPointerCapture(e.pointerId);resizer.onpointermove=event=>{document.querySelector('aside').style.width=Math.max(150,Math.min(200,event.clientX))+'px'};resizer.onpointerup=()=>{resizer.onpointermove=null}};
   document.addEventListener('keydown',event=>{if(event.key!=='Enter'||event.defaultPrevented||event.ctrlKey||event.altKey||event.metaKey||$('receiver-footer').hidden||$('start').disabled)return;if(event.target.closest('button,select,summary')||event.target.matches('input[type=range],input[type=checkbox]'))return;event.preventDefault();event.target.blur?.();$('start').click()});
-  let refreshing=false;window.addEventListener('focus',async()=>{if(refreshing)return;refreshing=true;try{await Promise.all([refreshConnection(),displays(),audioDevices()])}finally{refreshing=false}});applyLanguage();await Promise.all([refreshConnection(),displays(),audioDevices()]);navigator.mediaDevices.addEventListener('devicechange',()=>audioDevices());
+  let refreshing=false;window.addEventListener('focus',async()=>{if(refreshing)return;refreshing=true;try{await Promise.all([refreshConnection(),displays(),audioDevices()])}finally{refreshing=false}});applyPlatformSupport(r.platform);applyLanguage();await Promise.all([refreshConnection(),displays(),audioDevices()]);navigator.mediaDevices.addEventListener('devicechange',()=>audioDevices());
 })().catch(()=>toast('界面初始化失败，请重新打开WinPlay'));
