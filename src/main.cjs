@@ -214,7 +214,13 @@ function createVideo(config=pendingVideoSettings||settings){if(video&&!video.isD
  video.webContents.on('did-finish-load',()=>{videoReady=true;video.webContents.setZoomFactor(1);video.webContents.send('event',{type:'video-viewport',...videoPixelSize});if(lastConfig)video.webContents.send('event',lastConfig);for(const frame of pendingFrames)video.webContents.send('event',frame);pendingFrames=[];if(pendingScreenRecoveryCheck){video.webContents.send('event',{type:'screen-recovery-check'});pendingScreenRecoveryCheck=false}})
 }
 function closeVideo(){videoReady=false;videoDecoded=false;pendingFrames=[];lastConfig=undefined;if(video&&!video.isDestroyed()){const win=video;video=undefined;win.destroy()}updateTray()}
-function worker(connectionType,config){const entry=connectionType==='wired'?'src/wired/receiver.cjs':'build/engine/run.js';const proc=fork(path.join(engineRoot,entry),[],{execPath:runtime,execArgv:[],windowsHide:true,stdio:['ignore','ignore','ignore','ipc'],serialization:'advanced',env:{...process.env,WINPLAY_DATA:dataDir,WINPLAY_NATIVE:native,WINPLAY_RESOURCES:resources}});if(config&&connectionType!=='wired')beginStrictRun(config);return proc}
+function worker(connectionType,config){
+ const entry=connectionType==='wired'?'src/wired/receiver.cjs':'build/engine/run.js';
+ const proc=fork(path.join(engineRoot,entry),[],{execPath:runtime,execArgv:[],windowsHide:true,stdio:['ignore','ignore','pipe','ipc'],serialization:'advanced',env:{...process.env,WINPLAY_DATA:dataDir,WINPLAY_NATIVE:native,WINPLAY_RESOURCES:resources}});
+ if(proc.stderr){proc.stderr.setEncoding('utf8');proc.stderr.on('data',chunk=>log('连接诊断：接收进程错误输出',String(chunk).slice(-4000),true))}
+ if(config&&connectionType!=='wired')beginStrictRun(config);
+ return proc
+}
 function updateWired(status,count=0,detail=''){
  const devices=wiredPhones.map(({key,name,suffix})=>({key,name,suffix}));
  const next={status,count,detail,devices};

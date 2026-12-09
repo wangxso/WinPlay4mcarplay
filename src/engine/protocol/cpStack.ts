@@ -1413,6 +1413,7 @@ export class CpStack extends EventEmitter {
     const configEvent = isCluster ? 'cluster-video-config' : 'video-config'
     const frameEvent = isCluster ? 'cluster-video-frame' : 'video-frame'
     let firstFrame = true
+    let inlineParameterSetsObserved = false
     let screenCodec:'h264'|'h265'='h264'
     // The stream announces its real codec from the config atom; emit it once, before any
     // frame, so the Windows renderer configures its decoder.
@@ -1451,6 +1452,20 @@ export class CpStack extends EventEmitter {
       const h264 = !isCluster && screenCodec === 'h264' ? inspectH264AccessUnit(raw, videoLengthSize) : undefined
       this.emit(frameEvent, raw)
       if (!isCluster) this._benchEvent('video.frame', 'video-tcp', 'in', { bytes: raw.length, ...videoDimensions, ...(h264 ?? {}), timestampMs: Number(process.hrtime.bigint() / 1_000_000n) })
+      if (
+        !isCluster &&
+        !inlineParameterSetsObserved &&
+        h264?.hasSpsBeforeIdr &&
+        h264.hasPpsBeforeIdr
+      ) {
+        inlineParameterSetsObserved = true
+        this._benchEvent('video.config', 'video-tcp', 'in', {
+          bytes: raw.length,
+          codec: screenCodec,
+          inlineParameterSets: true,
+          ...videoDimensions
+        })
+      }
       if (!isCluster && h264?.isIdr) this._benchEvent('video.keyframe.idr','video-tcp','in',{nalType:5,bytes:raw.length,...videoDimensions,...h264})
     })
     screen.on('connected',()=>this.emit('protocol-state','视频TCP通道已连接',''))
