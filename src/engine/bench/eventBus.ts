@@ -9,7 +9,9 @@ export class BenchEventBus {
   private events: BenchEvent[] = []
   private listeners = new Set<BenchListener>()
   private activeGeneration = 0
-  constructor(private readonly clock: BenchClock, private readonly maxEvents = 100000) {}
+  // A 30-minute 205 live soak can approach 300,000 events when the receiver
+  // negotiates PCM audio. Keep headroom for recovery bursts.
+  constructor(private readonly clock: BenchClock, private readonly maxEvents = 500000) {}
 
   publish(input: BenchEventInput): BenchEvent {
     if (!(BENCH_EVENT_NAMES as readonly string[]).includes(input.name)) throw new Error(`unsupported bench event '${input.name}'`)
