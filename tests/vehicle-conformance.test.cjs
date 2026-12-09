@@ -190,6 +190,33 @@ test('Strict Conformance records protocol violations with stable error codes', (
   assert.equal(report.passed, false);
 });
 
+test('Strict Conformance distinguishes frame PTS regressions from receiver clock batching', () => {
+  const profile = getVehicleProfile('wide-2560x1200');
+  const size = activeDimensions(profile);
+  const frame = (atMs, framePtsUs, timestampMs) => ({
+    name: 'video.frame',
+    atMs,
+    attributes: { ...size, stream: 'video:main', timestampMs, framePtsUs }
+  });
+  const monotonic = evaluateStrictConformance(profile, [
+    { name: 'run.started', atMs: 0 },
+    frame(100, 1000, 1),
+    frame(200, 1001, 2)
+  ], true);
+  assert.equal(monotonic.strictViolations.some(item => item.code === 'MEDIA_FRAME_PTS_NOT_MONOTONIC'), false);
+
+  const duplicate = evaluateStrictConformance(profile, [
+    { name: 'run.started', atMs: 0 },
+    frame(100, 1000, 1),
+    frame(200, 1000, 2)
+  ], true);
+  const violation = duplicate.strictViolations.find(item => item.code === 'MEDIA_FRAME_PTS_NOT_MONOTONIC');
+  assert.deepEqual(
+    violation && { expected: violation.expected, actual: violation.actual },
+    { expected: 1001, actual: 1000 }
+  );
+});
+
 test('Strict Conformance fails when the first decoded frame after screen return is black', () => {
   const profile = getVehicleProfile('wide-2560x1200');
   const report = evaluateStrictConformance(profile, [

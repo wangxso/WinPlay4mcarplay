@@ -75,6 +75,7 @@ export class StrictConformanceMonitor {
   private touchSent = new Map<number | string, number>()
   private lastFeedbackAt?: number
   private lastTimestamps = new Map<string, number>()
+  private lastFramePtsUs = new Map<string, number>()
   private latestAvTimestamps = new Map<string, number>()
   private forceKeyFrameResponseMs: number[] = []
   private touchRoundTripMs: number[] = []
@@ -147,6 +148,15 @@ export class StrictConformanceMonitor {
       if (attrs.containsBFrame === true) violation('H264_B_FRAME', 'H.264 stream contains a B slice')
       if (attrs.isIdr === true && (attrs.hasSpsBeforeIdr !== true || attrs.hasPpsBeforeIdr !== true)) {
         violation('H264_IDR_MISSING_PARAMETER_SETS', 'IDR frame is missing SPS or PPS before the slice', 'SPS+PPS before IDR', 'missing')
+      }
+      const framePtsUs = number(attrs.framePtsUs)
+      if (framePtsUs !== undefined) {
+        const stream = String(attrs.stream ?? 'video:main')
+        const previous = this.lastFramePtsUs.get(stream)
+        if (previous !== undefined && framePtsUs <= previous) {
+          violation('MEDIA_FRAME_PTS_NOT_MONOTONIC', `${stream} frame PTS did not advance`, previous + 1, framePtsUs)
+        }
+        this.lastFramePtsUs.set(stream, framePtsUs)
       }
     }
     if (event.name === 'video.keyframe.requested') this.keyframeRequests.push(atMs)

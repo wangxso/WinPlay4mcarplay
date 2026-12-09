@@ -1439,7 +1439,7 @@ export class CpStack extends EventEmitter {
       this.emit(configEvent, codecData)
       if (!isCluster) this._benchEvent('video.config', 'video-tcp', 'in', { bytes: codecData.length, codec: screenCodec, ...videoDimensions })
     })
-    screen.on('frame', (raw: Buffer): void => {
+    screen.on('frame', (raw: Buffer, framePtsUs?: number): void => {
       session.lastPeerReadNs=process.hrtime.bigint()
       if (firstFrame) {
         firstFrame = false
@@ -1451,7 +1451,13 @@ export class CpStack extends EventEmitter {
       }
       const h264 = !isCluster && screenCodec === 'h264' ? inspectH264AccessUnit(raw, videoLengthSize) : undefined
       this.emit(frameEvent, raw)
-      if (!isCluster) this._benchEvent('video.frame', 'video-tcp', 'in', { bytes: raw.length, ...videoDimensions, ...(h264 ?? {}), timestampMs: Number(process.hrtime.bigint() / 1_000_000n) })
+      if (!isCluster) this._benchEvent('video.frame', 'video-tcp', 'in', {
+        bytes: raw.length,
+        ...videoDimensions,
+        ...(h264 ?? {}),
+        timestampMs: Number(process.hrtime.bigint() / 1_000_000n),
+        ...(framePtsUs !== undefined ? { framePtsUs } : {})
+      })
       if (
         !isCluster &&
         !inlineParameterSetsObserved &&

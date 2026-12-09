@@ -19,6 +19,7 @@ const OP_VIDEO_FRAME = 0
 const OP_VIDEO_CONFIG = 1
 const MAX_BODY = 8 * 1024 * 1024
 const MAX_ACC = 16 * 1024 * 1024
+const NTP_FRACTION_SCALE = 1_000_000n
 export type ScreenFaultInterceptor=(direction:'in'|'out',payload:Buffer,forward:(payload:Buffer)=>void)=>Promise<boolean>|void
 
 export class ScreenStream extends EventEmitter {
@@ -144,13 +145,27 @@ export class ScreenStream extends EventEmitter {
       if (body.length >= 16) {
         const payload = chachaOpen(this.key, nonce64(this._counter), body, header)
         this._counter++
-        this.emit('frame', payload)
+        this.emit('frame', payload, readFramePtsUs(header))
       } else {
         throw new Error('Unauthenticated video frame')
       }
     }
     // KeepAlive / ForceKeyFrame / Ignore carry no displayable payload.
   }
+}
+
+/**
+ * Reads the cleartext 32.32 NTP presentation timestamp from bytes 8..15 of an
+ * AirPlayScreenHeader. Returning undefined keeps fixtures and older senders
+ * without a timestamp from generating misleading Strict violations.
+ */
+export function readFramePtsUs(header: Buffer): number | undefined {
+  if (header.length < 16) return undefined
+  const ntp = header.readBigUInt64LE(8)
+  if (ntp === 0n) return undefined
+  const seconds = ntp >> 32n
+  const fraction = ntp & 0xffffffffn
+  return Number(seconds * NTP_FRACTION_SCALE + ((fraction * NTP_FRACTION_SCALE) >> 32n))
 }
 
 function opcodeStage(opcode:number){return opcode===OP_VIDEO_FRAME?'视频帧认证失败':opcode===OP_VIDEO_CONFIG?'视频配置解析失败':'视频报文解析失败'}
