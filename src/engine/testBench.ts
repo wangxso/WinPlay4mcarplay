@@ -23,6 +23,11 @@ export interface TestBenchPlan {
   omitSetupViewAreas?: boolean
   keepAliveSendStatsAsBody?: boolean
   strictMbux?: boolean
+  strictMainScreenHandoff?: boolean
+  mainScreenHandoff?: boolean
+  suspendVideoRecovery?: boolean
+  desktopResidenceMs?: number
+  requestUiRecoveryMs?: number
   disableAudioOutput?: boolean
   crashOnPostRecordIapLink?: boolean
   crashOnTunnelType130?: boolean
@@ -36,6 +41,7 @@ export interface TestBenchOptions {
   crashOnPostRecordIapLink?: boolean
   crashOnTunnelType130?: boolean
   strictMbux?: boolean
+  strictMainScreenHandoff?: boolean
 }
 
 export function listTestBenchProfiles() {
@@ -58,6 +64,8 @@ export function createTestBenchPlan(profileId: string | undefined, options: Test
     : behavior.mfiMode === 'silence-32'
       ? (options.mfi32SilentSeen ? 'expect-20' : 'silence-32')
       : undefined
+  const strictMainScreenHandoff = behavior.strictMainScreenHandoff === true || behavior.strictMbux === true
+  const strictHandoffEnabled = strictMainScreenHandoff && options.strictMainScreenHandoff !== false && options.strictMbux !== false
 
   return {
     id,
@@ -72,7 +80,12 @@ export function createTestBenchPlan(profileId: string | undefined, options: Test
     omitMainViewArea: behavior.omitMainViewArea === true,
     omitSetupViewAreas: behavior.omitSetupViewAreas === true,
     keepAliveSendStatsAsBody: vehicleProfile.audio.keepAliveSendStatsAsBody === true,
-    strictMbux: behavior.strictMbux === true && options.strictMbux !== false,
+    strictMbux: strictHandoffEnabled,
+    strictMainScreenHandoff: strictHandoffEnabled,
+    mainScreenHandoff: behavior.mainScreenHandoff === true,
+    suspendVideoRecovery: behavior.suspendVideoRecovery === true,
+    desktopResidenceMs: typeof behavior.desktopResidenceMs === 'number' ? behavior.desktopResidenceMs : undefined,
+    requestUiRecoveryMs: typeof behavior.requestUiRecoveryMs === 'number' ? behavior.requestUiRecoveryMs : undefined,
     disableAudioOutput: !vehicleProfile.audio.enabled,
     crashOnPostRecordIapLink: options.crashOnPostRecordIapLink ?? (behavior.crashOnPostRecordIapLink === true),
     crashOnTunnelType130: options.crashOnTunnelType130 ?? (behavior.crashOnTunnelType130 === true),

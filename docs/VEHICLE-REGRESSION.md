@@ -10,7 +10,7 @@ The receiver loads `/info`, display geometry, view areas, HID descriptors, and a
 4. List every HID device with its UUID, kind, display association, contact count, or custom report descriptor. Keep the original capture and its source in `evidence`.
 5. Run `npm run bench:fixtures` and `npm run test:bench`.
 
-The profile selector shows screen size, view areas, input kinds, audio formats, and capture status. Select a profile and restart the receiver to apply it. Dynamic ViewArea and audio-focus controls require a live scenario run.
+Select the profile through the Run Spec `profile` field, then start a new headless receiver run to apply it. Dynamic ViewArea, screen borrow and audio-focus actions are available through the live Control API.
 
 ## Headless CI fixtures
 
@@ -25,66 +25,66 @@ The `Vehicle profile regression` GitHub Actions workflow runs this suite and the
 
 ## Live strict mode and Control API
 
-Enable **Strict Conformance Mode** in the profile panel or launch WinPlay with `--strict`. A live session writes a detailed JSON report under the app data directory at `bench-runs/strict/`. It captures actual video config, audio codec/format/rate/channels/latency, active ViewArea, raw and decoded screen-recovery delay, and sampled canvas pixels. Errors include `H264_B_FRAME`, `H264_IDR_MISSING_PARAMETER_SETS`, `IDR_RESPONSE_TIMEOUT`, `VIDEO_DIMENSIONS_MISMATCH`, `SCREEN_RECOVERY_BLACK_FRAME`, `SCREEN_RECOVERY_FRAME_MISSING`, `AUDIO_FORMAT_UNSUPPORTED`, `AUDIO_FRAME_INVALID`, `AUDIO_WITHOUT_MAIN_AUDIO_OWNERSHIP`, `AUDIO_CLOCK_DRIFT`, `MODE_STREAM_STOP_TIMEOUT`, `FEEDBACK_JITTER`, `MEDIA_TIMESTAMP_NOT_MONOTONIC`, `MEDIA_FRAME_PTS_NOT_MONOTONIC`, and `AV_TIMESTAMP_OFFSET`.
+Set `"strict": true` in the Run Spec. A live session writes `conformance.json` in the Run evidence directory. It captures actual video config, audio codec/format/rate/channels/latency, active ViewArea, raw and decoded screen-recovery delay, and sampled canvas pixels. Errors include `H264_B_FRAME`, `H264_IDR_MISSING_PARAMETER_SETS`, `IDR_RESPONSE_TIMEOUT`, `VIDEO_DIMENSIONS_MISMATCH`, `SCREEN_RECOVERY_BLACK_FRAME`, `SCREEN_RECOVERY_FRAME_MISSING`, `AUDIO_FORMAT_UNSUPPORTED`, `AUDIO_FRAME_INVALID`, `AUDIO_WITHOUT_MAIN_AUDIO_OWNERSHIP`, `AUDIO_CLOCK_DRIFT`, `MODE_STREAM_STOP_TIMEOUT`, `FEEDBACK_JITTER`, `MEDIA_TIMESTAMP_NOT_MONOTONIC`, `MEDIA_FRAME_PTS_NOT_MONOTONIC`, and `AV_TIMESTAMP_OFFSET`.
 
 `MEDIA_TIMESTAMP_NOT_MONOTONIC` checks the receiver's wall-clock arrival timestamp and can report batching when several frames are parsed in one millisecond. `MEDIA_FRAME_PTS_NOT_MONOTONIC` checks the 32.32 NTP presentation time in the cleartext screen-header bytes 8 through 15 and stores it in the bench-only `video.frame.framePtsUs` attribute. A zero header timestamp is treated as unavailable and does not affect Strict Mode. This telemetry does not change decoder or rendering behavior.
 
-Load and start a live scenario to enable the loopback Control API. For unattended Windows runs, skip UI automation with a per-run control file and run ID:
+Start a live scenario through the headless CLI to enable the loopback Control API:
 
 ```powershell
 $runId = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
-WinPlay.exe `
-  --winplay-bench-scenario C:\bench\scenario.json `
-  --winplay-bench-control-file "C:\bench\control-$runId.json" `
-  --winplay-bench-run-id $runId
+node scripts/winplay-bench.cjs run `
+  --config C:\bench\run.json `
+  --control-file "C:\bench\control-$runId.json"
 ```
 
-The `--option=value` form is also accepted. The control file requires `--winplay-bench-run-id`. The scenario starts after the app UI loads and must satisfy normal live-bench prerequisites: Windows native receiver backend, imported authentication files, wireless receiving mode, and no active ordinary receiver.
+The Run Spec supplies `runId`, `scenario`, `profile`, `strict`, `transport`, authentication and Hook settings. No UI or desktop startup is involved.
 
-WinPlay writes `ok:true` only after the scenario runner is running and the Control API can accept actions:
+The runner writes a private `winplay-bench-control/v2` endpoint file after the Control API starts. `ready` becomes true after the receiver emits `started`:
 
 ```json
 {
-  "schema": "winplay-bench-control/v1",
+  "schema": "winplay-bench-control/v2",
   "ok": true,
   "ready": true,
   "runId": "20261208-a1b2c3",
   "pid": 1234,
   "port": 54321,
-  "token": "one-run-bearer-token",
-  "url": "http://127.0.0.1:54321/v1/control",
+  "controlToken": "one-run-bearer-token",
+  "readToken": "one-run-bearer-token",
   "statusUrl": "http://127.0.0.1:54321/v1/status",
+  "eventsUrl": "http://127.0.0.1:54321/v1/events",
+  "observerUrl": "http://127.0.0.1:54321/observer",
+  "profileId": "off",
   "scenarioId": "205-media-touch-recovery",
-  "scenarioSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "winplayVersion": "1.3.0",
-  "scenarioStartedAt": "2026-12-08T00:00:00.000Z",
+  "transport": "wired-usb",
+  "mediaMode": "protocol-only",
+  "runDir": "C:\\bench-runs\\20261208-a1b2c3",
   "createdAt": "2026-12-08T00:00:00.010Z",
   "expiresAt": "2026-12-08T00:01:00.000Z"
 }
 ```
 
-The file is written atomically, restricted to the current user (`chmod 0600` on POSIX and `icacls` inheritance removal on Windows), and contains a one-run bearer token that is never written to WinPlay logs. Only a stale file with the same `runId` is removed at startup; a different `runId` produces `CONTROL_FILE_CONFLICT` instead of deleting or overwriting it.
+The file is written atomically, restricted to the current user (`chmod 0600` on POSIX and `icacls` inheritance removal on Windows), and contains one-run read/control tokens that are never written to stdout or Run evidence.
 
-If automatic live-scenario startup fails, WinPlay writes a retained failure file and exits with status `2` after writing the reason to stderr:
+If preflight or startup fails, the CLI writes a retained failure file and exits with status `2`:
 
 ```json
 {
-  "schema": "winplay-bench-control/v1",
+  "schema": "winplay-bench-control/v2",
   "ok": false,
   "ready": false,
   "runId": "20261208-a1b2c3",
   "pid": 1234,
-  "scenarioId": "205-media-touch-recovery",
-  "errorCode": "AUTH_MISSING",
-  "error": "请先导入 WinPlay 原有认证文件",
-  "winplayVersion": "1.3.0",
+  "errorCode": "USB_DEVICE_NOT_READY",
+  "error": "USB transport unavailable",
   "createdAt": "2026-12-08T00:00:00.000Z"
 }
 ```
 
-Common `errorCode` values include `AUTH_MISSING`, `SCENARIO_LOAD_FAILED`, `SCENARIO_INVALID`, `SCENARIO_NOT_READY`, `SCENARIO_START_FAILED`, `BACKEND_UNSUPPORTED`, `WIRED_MODE_UNSUPPORTED`, `RECEIVER_ACTIVE`, `RECEIVER_START_FAILED`, `CONTROL_PORT_BIND_FAILED`, `CONTROL_FILE_INVALID`, `CONTROL_FILE_CONFLICT`, `CONTROL_FILE_ACL_FAILED`, and `CONTROL_API_FAILED`.
+Common `errorCode` values include `CONFIG_INVALID`, `PREFLIGHT_FAILED`, `AUTH_MISSING`, `ENGINE_BUILD_MISSING`, `PORT_BUSY`, `CONTROL_PORT_BUSY`, `NETWORK_NOT_READY`, `USB_DEVICE_NOT_READY`, `USB_PARENT_MISMATCH`, `RUN_DIR_CONFLICT`, and `CONTROL_START_FAILED`.
 
-The success file is removed when the API closes, the scenario stops/times out, or WinPlay quits. Failure files are retained until the harness deletes them or the same `runId` starts again. Automation should verify `schema`, `runId`, `ok`, and `ready`, then use `token` as `Authorization: Bearer <token>`. `GET /v1/status` also returns `ready` for a final readiness check.
+The success file is removed when the Run finishes, aborts or the process exits. Failure files are retained for diagnosis. Automation should verify `schema`, `runId`, `ok`, and `ready`, then use `readToken` for status/SSE or `controlToken` for mutations.
 
 The repository also provides a CLI controller that waits for the endpoint and drives the Control API without UI automation:
 

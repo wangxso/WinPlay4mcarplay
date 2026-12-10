@@ -5,11 +5,17 @@ const net = require('node:net');
 const path = require('node:path');
 const {execFile} = require('node:child_process');
 const {resolveScenario} = require('./config.cjs');
+const {defaultEngineScript, isWired, transportSummary} = require('./transport.cjs');
 
 const MAC = /^[0-9a-f]{2}([:-][0-9a-f]{2}){5}$/i;
 
 function normalizedMac(value) {
   return String(value || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
+}
+
+function parentSummary(transport) {
+  const summary = transportSummary(transport);
+  return summary ? JSON.stringify(summary) : 'USB transport unavailable';
 }
 
 function executable(file) {
@@ -53,7 +59,7 @@ function listBluetooth(nativePath) {
 
 function resolveEnginePaths(config, options = {}) {
   const root = options.root || config.root;
-  const engineScript = options.engineScript || process.env.WINPLAY_BENCH_ENGINE_SCRIPT || path.join(root, 'build/engine/run.js');
+  const engineScript = options.engineScript || process.env.WINPLAY_BENCH_ENGINE_SCRIPT || defaultEngineScript(root, config.transport.type);
   const packagedRoot = path.basename(root) === 'app.asar.unpacked' || fs.existsSync(path.join(path.dirname(root), 'native', 'WinPlay.Platform.exe'));
   const resources = options.resources || process.env.WINPLAY_RESOURCES || (packagedRoot ? path.dirname(root) : path.join(root, 'resources'));
   const nativePath = options.nativePath || process.env.WINPLAY_NATIVE || (packagedRoot ? path.join(resources, 'native/WinPlay.Platform.exe') : path.join(root, 'build/native/WinPlay.Platform.exe'));
@@ -63,7 +69,26 @@ function resolveEnginePaths(config, options = {}) {
 
 async function resolveTransport(config, paths, options = {}) {
   if (paths.fake) {
+    if (isWired(config.transport.type)) {
+      return {
+        type: 'wired-usb',
+        wiredUsb: {
+          ifIndex: 11,
+          local: 'fe80::1',
+          peer: 'fe80::2',
+          address: 'fe80::1%11',
+          destination: 'fe80::2%11',
+          mac: '02:00:00:00:00:03',
+          parentInstance: 'USB\\VID_05AC&PID_1901\\FAKE-WIRED',
+          controlInterface: 3,
+          usbMuxInterface: 1,
+          deviceId: 1,
+          key: '0'.repeat(64)
+        }
+      };
+    }
     return {
+      type: config.transport.type,
       networkInterface: config.transport.interface === 'auto' ? 'fake0' : config.transport.interface,
       ssid: config.transport.ssid || 'WinPlay-Bench',
       password: config.transport.password || process.env[config.transport.passwordRef || ''] || 'bench-test-password',
@@ -71,6 +96,26 @@ async function resolveTransport(config, paths, options = {}) {
       adapter: 'AA:BB:CC:DD:EE:00',
       channel: config.transport.channel || 1
     };
+  }
+  if (isWired(config.transport.type)) {
+    if (process.platform !== 'win32') throw Object.assign(new Error('live wired USB bench transport requires Windows'), {code: 'PLATFORM_UNSUPPORTED'});
+    const {prepareWiredConnection} = require('../wired/prepare.cjs');
+    const {listUsbIphones, chooseUsbIphone} = require('../wired/iphone-target.cjs');
+    const {checkUsb} = require('../wired/usb-sockets.cjs');
+    const phones = await listUsbIphones();
+    let selected;
+    if (config.transport.parentInstance) {
+      selected = phones.find(phone => phone.parentInstance.toLowerCase() === config.transport.parentInstance.toLowerCase());
+      if (!selected) throw Object.assign(new Error('transport.parentInstance was not found'), {code: 'USB_PARENT_MISMATCH'});
+      if (config.transport.targetUsb && selected.key !== config.transport.targetUsb) {
+        throw Object.assign(new Error('transport.targetUsb does not match transport.parentInstance'), {code: 'USB_PARENT_MISMATCH'});
+      }
+    } else {
+      selected = chooseUsbIphone(phones, config.transport.targetUsb || undefined);
+    }
+    const wired = await prepareWiredConnection({target: selected, targetKey: config.transport.targetUsb || undefined});
+    const scope = await checkUsb(wired);
+    return {type: 'wired-usb', wiredUsb: {...wired, ...scope}};
   }
   if (process.platform !== 'win32') throw Object.assign(new Error('live wireless bench transport requires Windows'), {code: 'PLATFORM_UNSUPPORTED'});
   const mode = config.transport.type === 'wireless-hotspot' ? 'hotspot' : 'lan';
@@ -95,7 +140,7 @@ async function resolveTransport(config, paths, options = {}) {
     targetBluetooth = bluetooth.devices[0].address;
   }
   if (!bluetooth.devices.some(device => normalizedMac(device.address) === normalizedMac(targetBluetooth))) throw Object.assign(new Error(`paired iPhone ${targetBluetooth} was not found`), {code: 'BLUETOOTH_TARGET_MISSING'});
-  return {networkInterface: network.name, ssid, password, targetBluetooth: targetBluetooth.toUpperCase().replace(/-/g, ':'), adapter: bluetooth.adapter || '', channel, accessPointMac: typeof current.bssid === 'string' ? current.bssid : ''};
+  return {type: config.transport.type, networkInterface: network.name, ssid, password, targetBluetooth: targetBluetooth.toUpperCase().replace(/-/g, ':'), adapter: bluetooth.adapter || '', channel, accessPointMac: typeof current.bssid === 'string' ? current.bssid : ''};
 }
 
 async function preflight(config, options = {}) {
@@ -202,8 +247,15 @@ async function preflight(config, options = {}) {
   }
 
   let transport;
-  if (!paths.fake) transport = await capture('transport', 'NETWORK_NOT_READY', () => resolveTransport(config, paths, options));
-  else transport = await capture('transport', 'NETWORK_NOT_READY', () => resolveTransport(config, paths, options));
+  const transportCode = isWired(config.transport.type) ? 'USB_DEVICE_NOT_READY' : 'NETWORK_NOT_READY';
+  if (!paths.fake) transport = await capture('transport', transportCode, () => resolveTransport(config, paths, options));
+  else transport = await capture('transport', transportCode, () => resolveTransport(config, paths, options));
+  if (isWired(config.transport.type)) {
+    const wired = transport?.wiredUsb;
+    record('usb-device', !!wired && (Number.isSafeInteger(wired.deviceId) || typeof wired.deviceId === 'string') && typeof wired.parentInstance === 'string', parentSummary(transport));
+    record('usb-endpoints', !!wired && typeof wired.local === 'string' && typeof wired.ifIndex === 'number', 'USB NCM link-local endpoints');
+    record('usb-adapter', !!wired && typeof wired.mac === 'string' && wired.mac.length > 0, Number.isInteger(wired?.ifIndex) ? `ifIndex=${wired.ifIndex}` : '');
+  }
 
   const ok = checks.every(check => check.ok);
   return {ok, schema: 'winplay-bench-preflight/v1', runId: config.runId, checks, paths, profile, scenario, transport};

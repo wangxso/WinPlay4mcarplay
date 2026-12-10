@@ -535,7 +535,7 @@ export class CpStack extends EventEmitter {
         session.screen?.stop()
         session.screen = null
         this._benchEvent('resource.stream.stopped', 'video-tcp', 'in', { resource: 'screen', streamType: type })
-        this.emit('test-bench-event', { code: 'mbux-main-screen-torn-down', type })
+        this.emit('test-bench-event', { code: 'main-screen-torn-down', type })
         if (session.screenSuspendedByHost) this.emit('host-screen-suspended')
         continue
       }
@@ -674,7 +674,7 @@ export class CpStack extends EventEmitter {
         this._benchEvent('mode.changed', 'rtsp-control', 'in', { resource: resourceName, resourceID, owner, entity, action: entity === 2 ? 'preempt' : 'return' })
         if (resourceID === 1) {
           if (entity === 1) session.screenOwnedByAccessory = false
-          this.emit('test-bench-event', { code: `mbux-mode-screen-${entity}`, screen: entity })
+          this.emit('test-bench-event', { code: `main-screen-mode-${entity}`, screen: entity })
         } else if (resourceID === 2) {
           const previousOwner = this._mainAudioOwner
           this._mainAudioOwner = owner
@@ -837,7 +837,7 @@ export class CpStack extends EventEmitter {
           this._benchEvent('rtsp.setup.completed', 'rtsp-control', 'in', { streamType: type })
           if (resumedAfterHostTake) {
             this.emit('test-bench-event', {
-              code: 'mbux-main-screen-setup',
+              code: 'main-screen-setup',
               type,
               recordAlreadyEstablished: session.recordResponseSent
             })
@@ -1091,7 +1091,7 @@ export class CpStack extends EventEmitter {
         session.pendingChangeModesCseq = null
         session.screenOwnedByAccessory = ok
         if (!ok) session.screenSuspendedByHost = false
-        this.emit('test-bench-event', { code: 'mbux-change-modes-result', ok, cseq, detail })
+        this.emit('test-bench-event', { code: 'main-screen-change-modes-result', ok, cseq, detail })
       } else if (msg.path !== '200') {
         console.warn(`[cpStack] event response ${msg.path} ${msg.protocol ?? ''} cseq=${msg.headers.cseq ?? 'missing'}`)
       }
@@ -1155,11 +1155,11 @@ export class CpStack extends EventEmitter {
   takeMainScreen(): boolean {
     const session = this._activeEventSession()
     if (!session || !session.recordResponseSent || !session.eventSock || !session.eventCipher) {
-      this.emit('test-bench-event', { code: 'mbux-change-modes-result', ok: false, detail: '事件通道尚未就绪' })
+      this.emit('test-bench-event', { code: 'main-screen-change-modes-result', ok: false, detail: '事件通道尚未就绪' })
       return false
     }
     if (session.pendingChangeModesCseq !== null || session.screenOwnedByAccessory) {
-      this.emit('test-bench-event', { code: 'mbux-change-modes-result', ok: false, detail: '主屏已经请求或转交给接收端' })
+      this.emit('test-bench-event', { code: 'main-screen-change-modes-result', ok: false, detail: '主屏已经请求或转交给接收端' })
       return false
     }
     session.screenOwnedByAccessory = true
@@ -1173,7 +1173,7 @@ export class CpStack extends EventEmitter {
     })
     this._sendEventCommand(session, body, cseq => { session.pendingChangeModesCseq = cseq })
     this._benchEvent('mode.changed', 'rtsp-control', 'out', { resource: 'screen', resourceID: 1, owner: 'receiver', action: 'preempt' })
-    this.emit('test-bench-event', { code: 'mbux-change-modes-sent', cseq: session.pendingChangeModesCseq })
+    this.emit('test-bench-event', { code: 'main-screen-change-modes-sent', cseq: session.pendingChangeModesCseq })
     return true
   }
 
@@ -1181,12 +1181,12 @@ export class CpStack extends EventEmitter {
   requestCarPlayUi(strictMbux: boolean): boolean {
     const session = this._activeEventSession()
     if (!session || !session.recordResponseSent || !session.eventSock || !session.eventCipher) {
-      this.emit('test-bench-event', { code: 'mbux-request-ui-result', ok: false, detail: '事件通道尚未就绪' })
+      this.emit('test-bench-event', { code: 'main-screen-request-ui-result', ok: false, detail: '事件通道尚未就绪' })
       return false
     }
     if (strictMbux && (session.screen !== null || !session.screenTornDown)) {
       this.emit('test-bench-event', {
-        code: 'mbux-request-ui-result',
+        code: 'main-screen-request-ui-result',
         ok: false,
         detail: session.screen !== null ? '严格模式拒绝：type=110 屏幕流仍存在' : '严格模式拒绝：尚未收到 type=110 TEARDOWN'
       })
@@ -1195,7 +1195,7 @@ export class CpStack extends EventEmitter {
     this._sendEventCommand(session, encodeBplist({ type: 'requestUI' }))
     session.screenSuspendedByHost = false
     this._benchEvent('mode.changed', 'rtsp-control', 'out', { resource: 'screen', resourceID: 1, owner: 'phone', action: 'return' })
-    this.emit('test-bench-event', { code: 'mbux-request-ui-result', ok: true })
+    this.emit('test-bench-event', { code: 'main-screen-request-ui-result', ok: true })
     return true
   }
 
@@ -1475,12 +1475,12 @@ export class CpStack extends EventEmitter {
       if (!isCluster && h264?.isIdr) this._benchEvent('video.keyframe.idr','video-tcp','in',{nalType:5,bytes:raw.length,...videoDimensions,...h264})
     })
     screen.on('connected',()=>this.emit('protocol-state','视频TCP通道已连接',''))
-    if (resumedAfterHostTake) screen.on('connected', () => this.emit('test-bench-event', { code: 'mbux-video-tcp-connected' }))
+    if (resumedAfterHostTake) screen.on('connected', () => this.emit('test-bench-event', { code: 'main-screen-video-connected' }))
     if (!isCluster) screen.on('connected', () => this._benchEvent('video.tcp.connected', 'video-tcp', 'in'))
     screen.on('receive-error',s=>this.emit('protocol-state',s,''))
     screen.on('ended',()=>{
       if (!isCluster) this._benchEvent('video.tcp.closed', 'video-tcp', 'in')
-      if (!isCluster && this._mainScreensTornDown.has(screen)) this.emit('test-bench-event', { code: 'mbux-video-tcp-closed' })
+      if (!isCluster && this._mainScreensTornDown.has(screen)) this.emit('test-bench-event', { code: 'main-screen-video-closed' })
       this.emit(isCluster?'cluster-video-ended':'video-ended')
     })
     const port = await screen.listen()

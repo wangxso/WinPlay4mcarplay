@@ -7,6 +7,7 @@ const {preflight} = require('./preflight.cjs');
 const {createBenchRun, BenchRunError} = require('./runner.cjs');
 const {writeBenchControlFile} = require('../bench-control-file.cjs');
 const {runHookSet} = require('./hooks.cjs');
+const {evidenceTier, transportSummary} = require('./transport.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
 
@@ -20,7 +21,7 @@ function usage() {
     '  winplay-bench replay --scenario <scenario.json> [--output <directory>] [--mcarplay-sha <sha>]',
     '  winplay-bench --scenario <scenario.json> [--output <directory>]   (legacy replay alias)',
     '',
-    'Phase 1 live mode supports wireless-hotspot/wireless-lan; Phase 3 adds loopback mock suites and coverage.'
+    'Phase 2 supports wireless-hotspot, wireless-lan and wired-usb transports; Phase 3 adds decode-sample, loopback mock suites and coverage.'
   ].join('\n');
 }
 
@@ -77,17 +78,6 @@ function loadConfigWithOverrides(file, overrides = {}) {
   if (overrides.runId) value.runId = overrides.runId;
   if (typeof overrides.observer === 'boolean') value.observer = overrides.observer;
   return validateConfig(value, {sourcePath: target, root: ROOT});
-}
-
-function transportSummary(value) {
-  if (!value) return null;
-  return {
-    networkInterface: value.networkInterface,
-    targetBluetooth: value.targetBluetooth,
-    adapter: value.adapter || null,
-    ssidPresent: !!value.ssid,
-    passwordResolved: !!value.password
-  };
 }
 
 function writeFailureControlFile(file, config, error) {
@@ -147,14 +137,14 @@ async function writePreflightFailureEvidence(config, error, controlFile) {
     result.hookError = hookError.message;
   }
   result.hooks = hooks.map(record => ({hook: record.hook, type: record.type, ok: record.ok, durationMs: record.durationMs}));
-  const evidenceTier = ['wireless-hotspot', 'wireless-lan'].includes(config.transport.type) ? 'L2.5-live-wireless' : 'L2-mock';
+  const tier = evidenceTier(config.transport.type);
   const manifest = {
     schema: 'winplay-bench-evidence/v1',
     runId: config.runId,
     profileId: config.profile,
     transport: config.transport.type,
     mediaMode: config.mediaMode,
-    evidenceTier,
+    evidenceTier: tier,
     configSha256: configSha256(config),
     createdAt: new Date().toISOString(),
     preflight: {ok: false, checks},

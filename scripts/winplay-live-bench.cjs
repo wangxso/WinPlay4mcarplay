@@ -17,9 +17,8 @@ Options:
 
 Each action may contain "delayMs"; the CLI waits that long but does not send it
 to the Control API. The control file is produced by:
-  WinPlay.exe --winplay-bench-scenario <scenario.json>
-              --winplay-bench-control-file <control.json>
-              --winplay-bench-run-id <runId>`;
+  node scripts/winplay-bench.cjs run --config <run.json>
+       --control-file <control.json>`;
 
 function parseArgs(argv) {
   const options = {controlFile: null, runId: null, timeoutSeconds: 60, actions: null, soakSeconds: 0, output: null};
@@ -60,17 +59,29 @@ async function waitForControl(controlFile, {runId = null, timeoutMs = 60000, sle
       continue;
     }
     if (runId && value.runId !== runId) last = `control file belongs to runId ${String(value.runId || 'unknown')}`;
-    else if (value.schema !== 'winplay-bench-control/v1') last = 'unexpected control file schema';
+    else if (!['winplay-bench-control/v1', 'winplay-bench-control/v2'].includes(value.schema)) last = 'unexpected control file schema';
     else if (value.ok === false) {
       const code = typeof value.errorCode === 'string' ? value.errorCode : 'BENCH_START_FAILED';
       throw Object.assign(new Error(`[${code}] ${String(value.error || 'WinPlay bench failed')}`), {errorCode: code, value});
     } else if (value.ok === true && value.ready === true) {
-      if (typeof value.url !== 'string' || typeof value.statusUrl !== 'string' || typeof value.token !== 'string') throw new Error('control file is missing url, statusUrl or token');
-      return value;
+      const endpoint = normalizeControl(value);
+      if (!endpoint.controlUrl || !endpoint.statusUrl || !endpoint.controlToken) throw new Error('control file is missing controlUrl, statusUrl or control token');
+      return endpoint;
     } else last = 'live scenario is not ready';
     if (Date.now() < deadline) await sleep(250);
   } while (Date.now() < deadline);
   throw new Error(`control file timeout: ${last}`);
+}
+
+function normalizeControl(value) {
+  const controlToken = typeof value.controlToken === 'string' ? value.controlToken : value.token;
+  const readToken = typeof value.readToken === 'string' ? value.readToken : controlToken;
+  return {
+    ...value,
+    controlUrl: typeof value.controlUrl === 'string' ? value.controlUrl : value.url,
+    controlToken,
+    readToken
+  };
 }
 
 function loadActions(file) {
@@ -102,16 +113,16 @@ async function responseJson(response) {
 }
 
 async function controlRequest(control, action, fetchImpl = fetch) {
-  const response = await fetchImpl(control.url, {
+  const response = await fetchImpl(control.controlUrl, {
     method: 'POST',
-    headers: {Authorization: `Bearer ${control.token}`, 'Content-Type': 'application/json'},
+    headers: {Authorization: `Bearer ${control.controlToken}`, 'Content-Type': 'application/json'},
     body: JSON.stringify(action)
   });
   return responseJson(response);
 }
 
 async function statusRequest(control, fetchImpl = fetch) {
-  const response = await fetchImpl(control.statusUrl, {headers: {Authorization: `Bearer ${control.token}`}});
+  const response = await fetchImpl(control.statusUrl, {headers: {Authorization: `Bearer ${control.readToken || control.controlToken}`}});
   return responseJson(response);
 }
 
@@ -121,7 +132,7 @@ async function runLiveBench(options, {fetchImpl = fetch, sleep = delay, write = 
     timeoutMs: options.timeoutSeconds * 1000,
     sleep
   });
-  const endpoint = {ready: control.ready === true, runId: control.runId, pid: control.pid, port: control.port, url: control.url, statusUrl: control.statusUrl, scenarioId: control.scenarioId, scenarioSha256: control.scenarioSha256, expiresAt: control.expiresAt};
+  const endpoint = {ready: control.ready === true, runId: control.runId, pid: control.pid, port: control.port, controlUrl: control.controlUrl, statusUrl: control.statusUrl, scenarioId: control.scenarioId, scenarioSha256: control.scenarioSha256, transport: control.transport, profileId: control.profileId, runDir: control.runDir, expiresAt: control.expiresAt};
   const actions = loadActions(options.actions);
   const results = [];
   for (const [index, item] of actions.entries()) {
@@ -171,4 +182,4 @@ async function main(argv = process.argv.slice(2)) {
 
 if (require.main === module) main().then(code => { process.exitCode = code; });
 
-module.exports = {HELP, parseArgs, waitForControl, loadActions, controlRequest, statusRequest, runLiveBench};
+module.exports = {HELP, parseArgs, waitForControl, normalizeControl, loadActions, controlRequest, statusRequest, runLiveBench};

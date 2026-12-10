@@ -131,7 +131,6 @@ export interface BenchRunInput {
   mcarplayCandidateSha?: string
   platform?: string
   nodeVersion?: string
-  electronVersion?: string
   enabledFlags?: string[]
   timeoutMs?: number
   generation?: number

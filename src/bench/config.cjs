@@ -3,11 +3,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {createHash, randomBytes} = require('node:crypto');
+const {TYPES: TRANSPORTS} = require('./transport.cjs');
 
 const SCHEMA = 'winplay-bench-run/v1';
 const TOP_LEVEL = new Set(['schema', 'runId', 'profile', 'scenario', 'strict', 'mediaMode', 'transport', 'auth', 'state', 'timeouts', 'hooks', 'outputDir', 'observer', 'port', 'metadata']);
 const MEDIA_MODES = new Set(['protocol-only', 'decode-sample']);
-const TRANSPORTS = new Set(['wireless-hotspot', 'wireless-lan']);
 const HOOK_NAMES = new Set(['onPreflightFailed', 'onReceiverReady', 'onSessionEstablished', 'onFaultApplied', 'onViolation', 'onRunCompleting', 'onRunFinished']);
 const HOOK_ERRORS = new Set(['warn', 'env-error', 'fail-run']);
 
@@ -54,12 +54,17 @@ function resolvePath(value, base) {
 
 function normalizeTransport(value) {
   const transport = object(value || {type: 'wireless-hotspot'}, 'transport');
-  const allowed = new Set(['type', 'interface', 'targetBluetooth', 'ssid', 'passwordRef', 'password', 'channel', 'enginePort', 'fps', 'width', 'height']);
+  const allowed = new Set(['type', 'interface', 'targetBluetooth', 'targetUsb', 'parentInstance', 'ssid', 'passwordRef', 'password', 'channel', 'enginePort', 'fps', 'width', 'height']);
   for (const key of Object.keys(transport)) if (!allowed.has(key)) throw codedError('CONFIG_INVALID', `transport.${key} is not supported`);
   const type = transport.type || 'wireless-hotspot';
   if (!TRANSPORTS.has(type)) {
-    if (type === 'wired-usb') throw codedError('TRANSPORT_UNSUPPORTED', 'wired USB transport arrives in Phase 2');
-    throw codedError('CONFIG_INVALID', 'transport.type must be wireless-hotspot or wireless-lan');
+    throw codedError('CONFIG_INVALID', 'transport.type must be wireless-hotspot, wireless-lan or wired-usb');
+  }
+  const targetUsb = optionalString(transport.targetUsb, 'transport.targetUsb', 64);
+  if (targetUsb && !/^[a-f0-9]{64}$/i.test(targetUsb)) throw codedError('CONFIG_INVALID', 'transport.targetUsb must be a 64-character SHA-256 device key');
+  const parentInstance = optionalString(transport.parentInstance, 'transport.parentInstance', 512);
+  if (parentInstance && !/^USB\\VID_05AC&PID_[0-9a-f]{4}\\[^\\*?\x00-\x1f]+$/i.test(parentInstance)) {
+    throw codedError('CONFIG_INVALID', 'transport.parentInstance must name one Apple USB parent instance');
   }
   const targetBluetooth = optionalString(transport.targetBluetooth, 'transport.targetBluetooth', 64);
   if (targetBluetooth && !/^[0-9a-f]{2}([:-][0-9a-f]{2}){5}$/i.test(targetBluetooth)) throw codedError('CONFIG_INVALID', 'transport.targetBluetooth must be a MAC address');
@@ -70,6 +75,8 @@ function normalizeTransport(value) {
   return {
     type,
     interface: optionalString(transport.interface, 'transport.interface', 128) || 'auto',
+    targetUsb: targetUsb ? targetUsb.toLowerCase() : null,
+    parentInstance,
     targetBluetooth: targetBluetooth ? targetBluetooth.toUpperCase().replace(/-/g, ':') : null,
     ssid: optionalString(transport.ssid, 'transport.ssid', 128),
     passwordRef,
@@ -250,6 +257,8 @@ function safeConfigProjection(config) {
       type: config.transport.type,
       interface: config.transport.interface,
       targetBluetooth: config.transport.targetBluetooth,
+      targetUsbPresent: !!config.transport.targetUsb,
+      parentInstancePresent: !!config.transport.parentInstance,
       ssidPresent: !!config.transport.ssid,
       passwordRef: config.transport.passwordRef,
       channel: config.transport.channel,

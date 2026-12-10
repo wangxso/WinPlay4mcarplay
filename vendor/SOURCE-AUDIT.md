@@ -1,6 +1,6 @@
 # WinPlay源码来源与无线路径
 
-WinPlay无线引导参考用户提供的Roylyl/AndroidPlay源码，局域网方案及网络协议参考Roylyl/MacPlay。当前版本只包含无线连接实现。
+WinPlay无线引导参考用户提供的Roylyl/AndroidPlay源码，局域网方案及网络协议参考Roylyl/MacPlay。Phase 2 同时保留无线与有线 USB NCM 接入，二者共用 `BenchReceiverCore`。
 
 ## 蓝牙引导
 
@@ -10,7 +10,7 @@ Windows蓝牙配对后，通过AF_BTH/RFCOMM连接iPhone的服务UUID`00000000-d
 
 `src/engine/discovery.ts`在所选网络接口广播`_airplay._tcp`，发现`_carplay-ctrl._tcp`并请求连接。网络控制通道就绪后重新进行iAP2识别和认证，再释放蓝牙引导。本机热点和现有局域网分别保存SSID、密码、信道和网卡选择。
 
-网络协议复用MacPlay的SRP、Ed25519/X25519、HKDF、ChaCha20-Poly1305、二进制plist、视频/音频协商与HID输入。独立Node.js进程运行协议，Electron通过WebCodecs解码视频与音频。PCM等共享媒体格式处理保留用于协议兼容，不包含设备驱动或其他物理传输实现。
+网络协议复用MacPlay的SRP、Ed25519/X25519、HKDF、ChaCha20-Poly1305、二进制plist、视频/音频协商与HID输入。独立 Node.js 进程运行协议与 `protocol-only` 媒体校验，不启动 Electron、浏览器或声卡。PCM/AAC/Opus 等共享媒体格式处理保留用于协议兼容，不包含设备驱动或其他物理传输实现。
 
 ## 认证与许可证
 
@@ -20,12 +20,12 @@ Windows蓝牙配对后，通过AF_BTH/RFCOMM连接iPhone的服务UUID`00000000-d
 
 已清理上游平台专用的运行字段和不可达实现：调试变量改为`WINPLAY_DEBUG`；对iPhone上报的触摸、旋钮、媒体和电话HID设备名称统一使用WinPlay；删除Linux/GStreamer视频路径、原生插件占位接口、主机/插件音频分支、无效的控制套接字常量，以及未被Windows实现使用的AndroidAuto和投屏命令枚举。
 
-Windows音频接收直接使用UDP接收器，视频直接使用`ScreenStream`接收加密TCP数据，再由Electron/WebCodecs解码。构建会清除没有对应TypeScript源码的旧编译模块，避免已删除的平台实现进入安装包。
+Windows音频接收直接使用UDP接收器，视频直接使用`ScreenStream`接收加密TCP数据，并由纯 Node Media Sink 校验 avcC/SPS/PPS/IDR/B 帧/PTS 与音频帧格式。构建会清除没有对应TypeScript源码的旧编译模块。
 
 保留AndroidPlay、MacPlay、LIVI和DiPlay的来源注释、许可证与项目介绍；它们不是运行平台字段。`btMac`和`apMac`表示蓝牙或接入点的MAC地址，AirPlay服务名、协议版本、UUID、音频格式位和HID描述符属于协议兼容数据，不能作为平台残留删除。
 
 iPhone端识别字段包括iAP配件名称/型号、Bonjour服务名称/TXT型号、CarPlay`/info`名称/车型及OEM标签，统一为WinPlay。协议检查直接解析生成的iAP消息与二进制plist，不通过README推断车型。
 
-同步参考MacPlay1.2.0的完整会话TEARDOWN收尾、页面排布与关于页更新入口；Windows热点按ICS私有共享接口检测，日志在保存、打开和导出时统一脱敏。AndroidPlay新版本的AGPL实现没有直接复制进WinPlay。
+同步参考MacPlay1.2.0的完整会话TEARDOWN收尾；Windows热点按ICS私有共享接口检测，证据在 manifest/trace/hook 全链路统一脱敏。AndroidPlay新版本的AGPL实现没有直接复制进WinPlay。
 
-本次通过本机编译、加密音视频协议检查及合成窗口检查验证。无线真机测试仍由用户进行，不将合成检查表述为真实iPhone连接验证。
+本次通过本机编译、加密音视频协议检查、无线/有线假引擎与15 Profile Strict套件验证。物理无线与 USB NCM 真机测试仍由 Windows 台架执行，不将合成检查表述为真实 iPhone 连接验证。

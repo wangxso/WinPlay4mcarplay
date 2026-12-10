@@ -216,7 +216,7 @@ export class ScenarioRunner {
   private requireScenario(): BenchScenarioV1 { if (!this.scenario) throw new Error('load a scenario before use'); return this.scenario }
 }
 
-/** API shared by Electron IPC, a future UI panel, and the headless CLI. */
+/** API shared by the headless CLI and future external controllers. */
 export class BenchController extends ScenarioRunner {}
 
 function matchesStep(step: BenchStep, event: BenchEvent, currentGeneration: number, startGeneration: number): boolean {

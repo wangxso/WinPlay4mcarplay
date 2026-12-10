@@ -67,7 +67,11 @@ test('invalid configuration is rejected before any process or socket is started'
   assert.throws(() => validateConfig(base({transport: {type: 'wireless-hotspot', unknown: true}}), {root: ROOT}), /transport\.unknown/);
   assert.throws(() => validateConfig({...base(), runId: '../escape'}, {root: ROOT}), /runId/);
   assert.throws(() => validateConfig({...base(), mediaMode: 'capture'}, {root: ROOT}), /protocol-only/);
-  assert.throws(() => validateConfig(base({transport: {type: 'wired-usb'}}), {root: ROOT}), /Phase 2/);
+  const wired = validateConfig(base({transport: {type: 'wired-usb', targetUsb: 'ab'.repeat(32)}}), {root: ROOT});
+  assert.equal(wired.transport.type, 'wired-usb');
+  assert.equal(wired.transport.targetUsb, 'ab'.repeat(32));
+  assert.throws(() => validateConfig(base({transport: {type: 'wired-usb', targetUsb: 'short'}}), {root: ROOT}), /SHA-256/);
+  assert.throws(() => validateConfig(base({transport: {type: 'wired-usb', parentInstance: 'USB\\VID_ABCD&PID_1901\\X'}}), {root: ROOT}), /Apple USB parent/);
   assert.throws(() => validateConfig(base({transport: {type: 'wireless-lan', password: 'a', passwordRef: 'B'}}), {root: ROOT}), /mutually exclusive/);
   assert.throws(() => validateConfig(base({auth: {keyPath: 'only-key'}}), {root: ROOT}), /together/);
   assert.throws(() => validateConfig(base({state: {mode: 'ephemeral', dir: 'x'}}), {root: ROOT}), /persistent/);
@@ -90,4 +94,8 @@ test('the checked-in example configuration validates', () => {
   assert.equal(config.observer, true);
   assert.equal(config.hooks.onReceiverReady.length, 1);
   assert.equal(config.hooks.onRunCompleting[0].type, 'webhook');
+  const wired = loadRunConfig(path.join(ROOT, 'docs/winplay-bench-run-wired.example.json'), {root: ROOT});
+  assert.equal(wired.transport.type, 'wired-usb');
+  assert.equal(wired.transport.targetUsb, null);
+  assert.equal(wired.scenario, 'scenarios/205-media-touch-recovery.json');
 });

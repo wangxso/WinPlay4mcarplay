@@ -14,6 +14,7 @@ const {EventHub} = require('./event-hub.cjs');
 const {startControlServer} = require('./control-server.cjs');
 const {startEngineHost} = require('./engine-host.cjs');
 const {writeBenchControlFile, removeBenchControlFile} = require('../bench-control-file.cjs');
+const {engineRule, evidenceTier: evidenceTierForTransport, isWired} = require('./transport.cjs');
 
 const CONTROL_SCHEMA = 'winplay-bench-control/v2';
 const HIGH_FREQUENCY_EVENTS = new Set(['video.frame', 'audio.packet']);
@@ -131,16 +132,8 @@ function prepareState(config, runDir, paths) {
 }
 
 function engineSettings(config, transport, scenario) {
-  return {
-    connectionType: 'wireless',
-    wirelessMode: config.transport.type === 'wireless-hotspot' ? 'hotspot' : 'lan',
-    networkInterface: transport.networkInterface,
+  const common = {
     port: config.transport.enginePort,
-    targetBluetooth: transport.targetBluetooth,
-    ssid: transport.ssid,
-    password: transport.password,
-    channel: transport.channel ?? config.transport.channel,
-    accessPointMac: transport.accessPointMac || '',
     width: config.transport.width,
     height: config.transport.height,
     fps: config.transport.fps,
@@ -159,6 +152,24 @@ function engineSettings(config, transport, scenario) {
     benchScenarioId: scenario.id,
     benchScenarioIdentities: scenario.receiverIdentitySets,
     benchScenarioProfiles: scenario.networkProfiles
+  };
+  if (isWired(config.transport.type)) {
+    return {
+      ...common,
+      connectionType: 'wired',
+      wiredUsb: transport.wiredUsb
+    };
+  }
+  return {
+    ...common,
+    connectionType: 'wireless',
+    wirelessMode: config.transport.type === 'wireless-hotspot' ? 'hotspot' : 'lan',
+    networkInterface: transport.networkInterface,
+    targetBluetooth: transport.targetBluetooth,
+    ssid: transport.ssid,
+    password: transport.password,
+    channel: transport.channel ?? config.transport.channel,
+    accessPointMac: transport.accessPointMac || ''
   };
 }
 
@@ -748,7 +759,7 @@ class HeadlessBenchRun {
           schema: 'winplay-bench-runner/v1',
           config: sanitizeValue(safeConfigProjection(this.config)),
           segments: [this.config.mediaMode],
-          engine: {rule: 'build/engine/run.js', pid: this.engine?.pid ?? null},
+          engine: {rule: engineRule(this.paths.engineScript, this.paths.root), pid: this.engine?.pid ?? null},
           control: this.control ? {
             statusUrl: this.control.urls.statusUrl,
             eventsUrl: this.control.urls.eventsUrl,
@@ -807,7 +818,7 @@ async function createBenchRun(config, options = {}) {
   const profile = require(path.join(paths.root, 'build/engine/vehicleProfiles.js')).getVehicleProfile(config.profile);
   const state = prepareState(config, runDir, paths);
   const transport = checks.transport;
-  const evidenceTier = config.transport.type === 'wireless-hotspot' || config.transport.type === 'wireless-lan' ? 'L2.5-live-wireless' : 'L2-mock';
+  const evidenceTier = evidenceTierForTransport(config.transport.type);
   const configHash = configSha256(config);
   const hub = new EventHub();
   const controlToken = randomBytes(24).toString('hex');
@@ -856,7 +867,7 @@ async function createBenchRun(config, options = {}) {
       transport: config.transport.type,
       mediaMode: config.mediaMode,
       configSha256: configHash,
-      metadata: {...sanitizeValue(config.metadata), transport: config.transport.type, observer: run.observer, benchmark: 'headless-phase1'},
+      metadata: {...sanitizeValue(config.metadata), transport: config.transport.type, observer: run.observer, benchmark: 'headless-phase2'},
       mcarplayCandidateSha: process.env.MCARPLAY_CANDIDATE_SHA,
       enabledFlags: ['headless', config.mediaMode, 'no-electron']
     });

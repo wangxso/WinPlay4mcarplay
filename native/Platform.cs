@@ -29,57 +29,6 @@ class Platform {
  [DllImport("bthprops.cpl")]static extern bool BluetoothFindDeviceClose(IntPtr find);
  [DllImport("kernel32.dll")]static extern bool CloseHandle(IntPtr h);
 
- [StructLayout(LayoutKind.Sequential)] struct Rect {public int left,top,right,bottom;}
- [StructLayout(LayoutKind.Sequential)] struct MonitorInfo {public int size;public Rect monitor,work;public uint flags;}
- delegate bool MonitorEnumProc(IntPtr monitor,IntPtr dc,ref Rect bounds,IntPtr data);
- [DllImport("user32.dll",SetLastError=true)]static extern bool EnumDisplayMonitors(IntPtr dc,IntPtr clip,MonitorEnumProc callback,IntPtr data);
- [DllImport("user32.dll",SetLastError=true)]static extern bool SetProcessDpiAwarenessContext(IntPtr context);
- [DllImport("user32.dll")]static extern IntPtr MonitorFromWindow(IntPtr window,uint flags);
- [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern bool GetMonitorInfo(IntPtr monitor,ref MonitorInfo info);
- [DllImport("user32.dll")]static extern bool GetWindowRect(IntPtr window,out Rect rect);
- [DllImport("user32.dll")]static extern bool GetClientRect(IntPtr window,out Rect rect);
- [DllImport("user32.dll",SetLastError=true)]static extern bool SetWindowPos(IntPtr window,IntPtr insertAfter,int x,int y,int cx,int cy,uint flags);
- [DllImport("user32.dll")]static extern bool RedrawWindow(IntPtr window,IntPtr rect,IntPtr region,uint flags);
- [DllImport("dwmapi.dll")]static extern int DwmSetWindowAttribute(IntPtr window,int attribute,ref uint value,int size);
- static int? borderResult=null;
- static void WindowFrame(string[] args){
-  SetProcessDpiAwarenessContext(new IntPtr(-4));
-  var window=new IntPtr(long.Parse(args[1]));
-  // Windows 11's outline is independent of the client background. Older Windows
-  // returns E_INVALIDARG for this attribute; frame refresh still applies there.
-  uint color=0xFFFFFFFE;
-  borderResult=DwmSetWindowAttribute(window,34,ref color,4);
-
-  if(args.Length>=5&&args[4]=="strict"){
-   int width=int.Parse(args[2]),height=int.Parse(args[3]);
-   for(int attempt=0;attempt<2;attempt++){
-    Rect client,outer;
-    if(!GetClientRect(window,out client)||!GetWindowRect(window,out outer))break;
-    int dx=width-(client.right-client.left),dy=height-(client.bottom-client.top);
-    if(dx==0&&dy==0)break;
-    // Chromium clamps the size of a fixed window in WM_WINDOWPOSCHANGING.
-    // Skip that message for this pixel correction and keep WM_SIZE enabled.
-    if(!SetWindowPos(window,IntPtr.Zero,0,0,outer.right-outer.left+dx,outer.bottom-outer.top+dy,0x416))break;
-   }
-  }
-  RedrawWindow(window,IntPtr.Zero,IntPtr.Zero,0x501);
-  WindowMetrics(args);
- }
- static void Monitors(){
-  SetProcessDpiAwarenessContext(new IntPtr(-4));
-  var items=new List<object>();
-  MonitorEnumProc callback=delegate(IntPtr monitor,IntPtr dc,ref Rect bounds,IntPtr data){
-   var info=new MonitorInfo{size=Marshal.SizeOf(typeof(MonitorInfo))};
-   if(!GetMonitorInfo(monitor,ref info))return false;
-   items.Add(new{x=info.monitor.left,y=info.monitor.top,width=info.monitor.right-info.monitor.left,height=info.monitor.bottom-info.monitor.top,primary=(info.flags&1)!=0,workArea=new{x=info.work.left,y=info.work.top,width=info.work.right-info.work.left,height=info.work.bottom-info.work.top}});
-   return true;
-  };
-  if(!EnumDisplayMonitors(IntPtr.Zero,IntPtr.Zero,callback,IntPtr.Zero)||items.Count==0)throw new Exception("无法读取显示器物理像素，Windows错误码="+Marshal.GetLastWin32Error());
-  Console.Write(new JavaScriptSerializer().Serialize(new{items=items}));
- }
- static void WindowMetrics(string[] args){SetProcessDpiAwarenessContext(new IntPtr(-4));var window=new IntPtr(long.Parse(args[1]));Rect client;if(!GetClientRect(window,out client))throw new Exception("无法读取窗口物理像素");Console.Write(new JavaScriptSerializer().Serialize(new{clientWidth=client.right-client.left,clientHeight=client.bottom-client.top,borderResult=borderResult}));}
- static void WindowPixels(string[] args){SetProcessDpiAwarenessContext(new IntPtr(-4));var window=new IntPtr(long.Parse(args[1]));var width=int.Parse(args[2]);var height=int.Parse(args[3]);var info=new MonitorInfo{size=Marshal.SizeOf(typeof(MonitorInfo))};if(!GetMonitorInfo(MonitorFromWindow(window,2),ref info))throw new Exception("无法读取CarPlay窗口所在显示器");int mw=info.monitor.right-info.monitor.left,mh=info.monitor.bottom-info.monitor.top;if(width<320||height<200||width>mw||height>mh)throw new Exception("请求像素超出显示器物理分辨率");int x=info.monitor.left+(mw-width)/2,y=info.monitor.top+(mh-height)/2;if(!SetWindowPos(window,IntPtr.Zero,x,y,width,height,0x14))throw new Exception("无法设置CarPlay物理像素尺寸");Rect client;if(!GetClientRect(window,out client))throw new Exception("无法读取CarPlay画面物理尺寸");int cw=client.right-client.left,ch=client.bottom-client.top;if(cw!=width||ch!=height){if(!SetWindowPos(window,IntPtr.Zero,x,y,width+width-cw,height+height-ch,0x14)||!GetClientRect(window,out client))throw new Exception("无法校正CarPlay画面物理尺寸");cw=client.right-client.left;ch=client.bottom-client.top;}if((args.Length<5||args[4]!="fit")&&(cw!=width||ch!=height))throw new Exception("CarPlay画面物理像素尺寸与请求不一致："+cw+"x"+ch+"，请求"+width+"x"+height);Rect outer;if(!GetWindowRect(window,out outer))throw new Exception("无法读取窗口边框尺寸");bool full=width==mw&&height==mh;int ow=outer.right-outer.left,oh=outer.bottom-outer.top;if(!full&&(ow>info.work.right-info.work.left||oh>info.work.bottom-info.work.top))throw new Exception("请求像素加上系统标题栏后超出屏幕可用区域，请选择较小分辨率或屏幕原生像素");if(!full){x=info.work.left+(info.work.right-info.work.left-ow)/2;y=info.work.top+(info.work.bottom-info.work.top-oh)/2;SetWindowPos(window,IntPtr.Zero,x,y,ow,oh,0x15);}Console.Write(new JavaScriptSerializer().Serialize(new{clientWidth=cw,clientHeight=ch,monitorWidth=mw,monitorHeight=mh,x=x,y=y,fullScreen=width==mw&&height==mh}));}
-
  static string Mac(ulong a){var items=new List<string>();for(int i=5;i>=0;i--)items.Add(((a>>(8*i))&255).ToString("X2"));return string.Join(":",items.ToArray());}
  static void List(){var p=new RadioParams{size=(uint)Marshal.SizeOf(typeof(RadioParams))};IntPtr radio;var handle=BluetoothFindFirstRadio(ref p,out radio);if(handle==IntPtr.Zero)throw new Exception("Windows未检测到可用蓝牙适配器");try{
   var info=new RadioInfo{size=(uint)Marshal.SizeOf(typeof(RadioInfo))};if(BluetoothGetRadioInfo(radio,ref info)!=0)throw new Exception("无法读取蓝牙适配器");
@@ -97,7 +46,7 @@ class Platform {
   if(transmitError!=null)throw new Exception(transmitError);
   if(count<0&&Volatile.Read(ref socketClosed)==0)throw new Exception("蓝牙接收失败，Windows错误码="+WSAGetLastError());
  }finally{close();WSACleanup();}}
- static int Main(string[] args){Console.OutputEncoding=new UTF8Encoding(false);try{if(args.Length==0)return 2;if(args[0]=="monitors"){Monitors();return 0;}if(args[0]=="window-frame"){WindowFrame(args);return 0;}if(args[0]=="window-metrics"){WindowMetrics(args);return 0;}if(args[0]=="window-pixels"){WindowPixels(args);return 0;}if(args[0]=="list"){List();return 0;}if(args[0]=="bluetooth"){Bluetooth(args[1]);return 0;}
+ static int Main(string[] args){Console.OutputEncoding=new UTF8Encoding(false);try{if(args.Length==0)return 2;if(args[0]=="list"){List();return 0;}if(args[0]=="bluetooth"){Bluetooth(args[1]);return 0;}
   if(args[0]=="wlan-current" && args.Length>=2 && (args[1]=="metadata" || args[1]=="credentials")){
    Console.Write(new JavaScriptSerializer().Serialize(Wlan.Current(args.Length>2?args[2]:null,args[1]=="credentials")));
    return 0;

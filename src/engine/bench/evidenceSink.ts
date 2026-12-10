@@ -61,7 +61,6 @@ export class EvidenceSink {
       winplayCommit: input.winplayCommit ?? gitCommit(), mcarplayCandidateSha: input.mcarplayCandidateSha ?? null,
       platform: input.platform ?? `${process.platform} ${os.release()}`,
       nodeVersion: input.nodeVersion ?? process.versions.node,
-      electronVersion: input.electronVersion ?? process.versions.electron ?? null,
       enabledFlags: [...(input.enabledFlags ?? [])], startedAt: sink.startedAt,
       privacy: { secretsStored: false, networkAndIdentityValues: 'sha256-pseudonymized', rawPayloadsStored: false },
       conclusionScope: 'L2 simulation/receiver evidence only; no physical vehicle, Bluetooth, Wi-Fi, or audio-route claim'
