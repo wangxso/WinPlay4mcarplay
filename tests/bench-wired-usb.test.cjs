@@ -162,6 +162,13 @@ test('wired USB CLI runs end-to-end through Control and evidence', async () => {
   const directory = temp();
   const configFile = path.join(directory, 'run.json');
   const controlFile = path.join(directory, 'control.json');
+  const hook = path.join(directory, 'hook.cjs');
+  fs.writeFileSync(hook, `
+    const fs = require('node:fs');
+    let body = '';
+    process.stdin.on('data', chunk => body += chunk);
+    process.stdin.on('end', () => fs.writeFileSync(process.env.WINPLAY_RUN_DIR + '/hook-' + process.env.WINPLAY_HOOK_NAME + '.json', body));
+  `);
   fs.writeFileSync(configFile, JSON.stringify({
     schema: 'winplay-bench-run/v1',
     runId: 'wired-cli-1',
@@ -171,6 +178,10 @@ test('wired USB CLI runs end-to-end through Control and evidence', async () => {
     transport: {type: 'wired-usb', enginePort: 28245},
     outputDir: directory,
     observer: true,
+    hooks: {
+      onReceiverReady: [{type: 'cli', command: [process.execPath, hook], timeoutMs: 5000, onError: 'warn'}],
+      onRunFinished: [{type: 'cli', command: [process.execPath, hook], timeoutMs: 5000, onError: 'warn'}]
+    },
     timeouts: {preflightMs: 1000, handshakeMs: 8000, firstFrameMs: 8000, runTotalMs: 15000}
   }));
   const child = spawn(process.execPath, [path.join(ROOT, 'scripts/winplay-bench.cjs'), 'run', '--config', configFile, '--control-file', controlFile], {
@@ -184,6 +195,10 @@ test('wired USB CLI runs end-to-end through Control and evidence', async () => {
   child.stdout.on('data', chunk => { stdout += chunk; });
   child.stderr.on('data', chunk => { stderr += chunk; });
   const exit = new Promise(resolve => child.once('exit', code => resolve(code)));
+  let sseController;
+  let sseReader;
+  let ssePump;
+  const sseEvents = [];
   try {
     const control = await waitFor(() => {
       try {
@@ -195,12 +210,33 @@ test('wired USB CLI runs end-to-end through Control and evidence', async () => {
     }, value => !!value);
     assert.equal(control.schema, 'winplay-bench-control/v2');
     assert.equal(control.transport, 'wired-usb');
+    sseController = new AbortController();
+    const sse = await fetch(control.eventsUrl, {headers: {Authorization: `Bearer ${control.readToken}`}, signal: sseController.signal});
+    assert.equal(sse.status, 200);
+    sseReader = sse.body.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    ssePump = (async () => {
+      while (true) {
+        const {value, done} = await sseReader.read();
+        if (done) break;
+        text += decoder.decode(value, {stream: true});
+        let index;
+        while ((index = text.indexOf('\n\n')) >= 0) {
+          const block = text.slice(0, index);
+          text = text.slice(index + 2);
+          const line = block.split('\n').find(item => item.startsWith('data: '));
+          if (line) try { sseEvents.push(JSON.parse(line.slice(6))); } catch {}
+        }
+      }
+    })().catch(() => {});
     const status = await waitFor(async () => {
       const response = await fetch(control.statusUrl, {headers: {Authorization: `Bearer ${control.readToken}`}});
       const value = await response.json();
       return value.status?.state === 'streaming' ? value.status : null;
     }, value => !!value);
     assert.equal(status.transport, 'wired-usb');
+    await waitFor(() => sseEvents.some(event => event.type === 'metrics.snapshot') ? true : null, value => !!value, 2500);
     const completion = await fetch(control.completeUrl, {
       method: 'POST',
       headers: {Authorization: `Bearer ${control.controlToken}`, 'Content-Type': 'application/json'},
@@ -213,6 +249,13 @@ test('wired USB CLI runs end-to-end through Control and evidence', async () => {
     clearTimeout(exitTimer);
     if (code === 'timeout') child.kill('SIGKILL');
     assert.equal(code, 0, stderr);
+    sseController.abort();
+    await sseReader.cancel().catch(() => {});
+    await Promise.race([ssePump, new Promise(resolve => setTimeout(resolve, 200))]);
+    assert.equal(sseEvents.some(event => event.type === 'metrics.snapshot'), true);
+    assert.equal(sseEvents.some(event => event.type === 'run.finished'), true);
+    assert.ok(fs.existsSync(path.join(directory, 'wired-cli-1', 'hook-onReceiverReady.json')));
+    assert.ok(fs.existsSync(path.join(directory, 'wired-cli-1', 'hook-onRunFinished.json')));
     const documents = stdout.trim().split(/\r?\n/).map(line => {
       try { return JSON.parse(line); } catch { return null; }
     }).filter(Boolean);
@@ -222,6 +265,8 @@ test('wired USB CLI runs end-to-end through Control and evidence', async () => {
     assert.equal(result.outcomeCategory, 'PASS');
     assert.ok(fs.existsSync(path.join(directory, 'wired-cli-1', 'manifest.json')));
   } finally {
+    sseController?.abort();
+    await sseReader?.cancel().catch(() => {});
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
   }
 });
