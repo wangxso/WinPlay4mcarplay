@@ -12,4 +12,5 @@ test('dedicated audio host loads the existing audio pipeline', () => {
   const html = fs.readFileSync('src/ui/audio.html', 'utf8');
   assert.match(html, /src="audio-timeline\.js"/);
   assert.match(html, /src="audio\.js"/);
+  assert.match(html, /src="audio-host\.js"/);
 });
