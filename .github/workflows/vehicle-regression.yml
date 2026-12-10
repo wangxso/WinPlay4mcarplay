@@ -25,3 +25,38 @@ jobs:
         with:
           name: vehicle-regression-report
           path: vehicle-regression.json
+
+  l2-mock-matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      WINPLAY_DATA: ${{ runner.temp }}/winplay-phase3-data/data
+      LOCALAPPDATA: ${{ runner.temp }}/winplay-phase3-data/local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:engine
+      - name: Install ffmpeg for decode-sample coverage
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Phase 3 focused tests
+        run: node --test tests/bench-mock-sender.test.cjs tests/bench-decode-sample.test.cjs tests/bench-coverage.test.cjs
+      - name: L2 loopback mock suite
+        run: node scripts/winplay-bench.cjs mock-suite --suite scenarios/mock-suite/phase3-mock-suite.json --output-dir "${{ runner.temp }}/winplay-phase3-mock"
+      - name: Aggregate four-dimension coverage
+        run: node scripts/winplay-bench.cjs coverage --runs-dir "${{ runner.temp }}/winplay-phase3-mock/phase3-vehicle-matrix" --out "${{ runner.temp }}/winplay-phase3-coverage"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l2-mock-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/winplay-phase3-mock
+            ${{ runner.temp }}/winplay-phase3-coverage

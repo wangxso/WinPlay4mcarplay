@@ -15,17 +15,19 @@ function usage() {
     'Usage:',
     '  winplay-bench preflight --config <run.json>',
     '  winplay-bench run --config <run.json> [--observer] [--control-file <path>] [--output-dir <dir>] [--run-id <id>]',
+    '  winplay-bench mock-suite --suite <suite.json> [--output-dir <dir>]',
+    '  winplay-bench coverage --runs-dir <dir> --out <dir>',
     '  winplay-bench replay --scenario <scenario.json> [--output <directory>] [--mcarplay-sha <sha>]',
     '  winplay-bench --scenario <scenario.json> [--output <directory>]   (legacy replay alias)',
     '',
-    'Phase 1 supports wireless-hotspot and wireless-lan transports with protocol-only media.'
+    'Phase 1 live mode supports wireless-hotspot/wireless-lan; Phase 3 adds loopback mock suites and coverage.'
   ].join('\n');
 }
 
 function parseArgs(argv) {
   const args = [...argv];
   const result = {command: null, options: {}};
-  if (args[0] && !args[0].startsWith('-') && ['preflight', 'run', 'replay'].includes(args[0])) result.command = args.shift();
+  if (args[0] && !args[0].startsWith('-') && ['preflight', 'run', 'replay', 'mock-suite', 'coverage'].includes(args[0])) result.command = args.shift();
   else if (args.includes('--list')) result.command = 'list';
   else if (args.includes('--scenario') || args.includes('--help') || args.includes('-h')) result.command = 'replay';
   const readValue = name => {
@@ -54,12 +56,17 @@ function parseArgs(argv) {
   result.options.scenario = readValue('--scenario');
   result.options.output = readValue('--output');
   result.options.mcarplaySha = readValue('--mcarplay-sha');
+  result.options.suite = readValue('--suite');
+  result.options.runsDir = readValue('--runs-dir');
+  result.options.outDir = readValue('--out');
   if (flag(['--observer'])) result.options.observer = true;
   if (flag(['--no-observer'])) result.options.observer = false;
   if (args.length) throw Object.assign(new Error(`Unknown argument: ${args[0]}`), {usage: true});
-  if (result.command === 'preflight' && !result.options.config) throw Object.assign(new Error('preflight requires --config'), {usage: true});
-  if (result.command === 'run' && !result.options.config) throw Object.assign(new Error('run requires --config'), {usage: true});
+  if (result.command === 'preflight' && !result.options.config && !result.options.help) throw Object.assign(new Error('preflight requires --config'), {usage: true});
+  if (result.command === 'run' && !result.options.config && !result.options.help) throw Object.assign(new Error('run requires --config'), {usage: true});
   if (result.command === 'replay' && !result.options.scenario && !result.options.help) throw Object.assign(new Error('replay requires --scenario'), {usage: true});
+  if (result.command === 'mock-suite' && !result.options.suite && !result.options.help) throw Object.assign(new Error('mock-suite requires --suite'), {usage: true});
+  if (result.command === 'coverage' && (!result.options.runsDir || !result.options.outDir) && !result.options.help) throw Object.assign(new Error('coverage requires --runs-dir and --out'), {usage: true});
   return result;
 }
 
@@ -305,6 +312,8 @@ async function main(argv = process.argv.slice(2), io = {}) {
     }
     if (parsed.command === 'preflight') return await preflightCommand(parsed.options, output);
     if (parsed.command === 'run') return await runCommand(parsed.options, output);
+    if (parsed.command === 'mock-suite') return await require('./mock-suite.cjs').mockSuiteCommand(parsed.options, output);
+    if (parsed.command === 'coverage') return await require('./coverage.cjs').coverageCommand(parsed.options, output);
     return await replayCommand(parsed.options, output);
   } catch (error) {
     stderr.write(`Bench command failed: ${error instanceof Error ? error.message : String(error)}\n`);

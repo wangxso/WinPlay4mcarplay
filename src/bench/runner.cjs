@@ -179,7 +179,13 @@ class HeadlessBenchRun {
     this.result = null;
     this.engineState = 'starting';
     this.engineStats = {requested: this.config.transport.fps, attempt: this.config.transport.fps, receivedFps: 0};
-    this.mediaSink = new ProtocolMediaSink({engineRoot: this.paths.root});
+    const decodeSample = this.config.mediaMode === 'decode-sample'
+      ? new (require('./decode-sample.cjs').DecodeSampleSink)({
+        outputDir: path.join(this.runDir, 'samples'),
+        logger: this.logger
+      })
+      : null;
+    this.mediaSink = new ProtocolMediaSink({engineRoot: this.paths.root, decodeSample});
     this.currentMetrics = this.mediaSink.snapshot();
     this.hookRecords = [];
     this.metadata = {...this.config.metadata};
@@ -188,6 +194,8 @@ class HeadlessBenchRun {
     this.firstFrameSeen = false;
     this.videoConfigSeen = false;
     this.lastStrictViolationCount = 0;
+    this.screenReturnPending = false;
+    this.decodeSampleResult = null;
     this.runnerTrace = [];
     this.scenarioEventRefs = scenarioEventReferences(this.scenario);
     this.lastHighFrequencyEvent = new Map();
@@ -497,6 +505,7 @@ class HeadlessBenchRun {
 
   observeStrict(event) {
     if (!this.strictMonitor) return;
+    if (event?.name === 'screen.returned' && event.attributes?.accepted !== false) this.screenReturnPending = true;
     try {
       this.strictMonitor.observe(event);
     } catch (error) {
@@ -599,6 +608,33 @@ class HeadlessBenchRun {
       this.record('evidence.finalize.error', {error: error.message});
     }
 
+    let decodeFailure = false;
+    if (this.config.mediaMode === 'decode-sample') {
+      try {
+        this.decodeSampleResult = await this.mediaSink.flush();
+        writePrivate(path.join(this.runDir, 'decode-sample.json'), this.decodeSampleResult);
+        if (!this.decodeSampleResult.ok) decodeFailure = true;
+        if (this.screenReturnPending && this.strictMonitor && this.decodeSampleResult) {
+          this.strictMonitor.observe({
+            name: 'screen.recovery.image',
+            atMs: Math.max(0, Date.now() - this.startedAt),
+            sequence: 0,
+            attributes: {
+              nonBlack: this.decodeSampleResult.nonBlack === true,
+              nonBlackPixels: Number(this.decodeSampleResult.nonBlackPixels) || 0,
+              sampledPixels: Number(this.decodeSampleResult.sampledPixels) || 0,
+              source: this.decodeSampleResult.source || 'ffmpeg-decode-sample',
+              sample: this.decodeSampleResult.sample || null
+            }
+          });
+        }
+      } catch (error) {
+        decodeFailure = true;
+        this.record('decode.sample.error', {error: error.message});
+      }
+      this.screenReturnPending = false;
+    }
+
     const strictSummary = this.strictMonitor ? this.strictMonitor.summary() : null;
     if (strictSummary && this.runDir) writePrivate(path.join(this.runDir, 'conformance.json'), strictSummary);
     if (Object.keys(this.metadata).length) writePrivate(path.join(this.runDir, 'metadata.json'), sanitizeValue(this.metadata));
@@ -624,6 +660,10 @@ class HeadlessBenchRun {
       exitCode = 2;
       outcomeCategory = 'ENV_ERROR';
     } else if (hookFailure && exitCode === 0) {
+      exitCode = 1;
+      outcomeCategory = 'PRODUCT_FAIL';
+    }
+    if (decodeFailure && exitCode === 0) {
       exitCode = 1;
       outcomeCategory = 'PRODUCT_FAIL';
     }
@@ -707,7 +747,7 @@ class HeadlessBenchRun {
         manifest.runner = {
           schema: 'winplay-bench-runner/v1',
           config: sanitizeValue(safeConfigProjection(this.config)),
-          segments: ['protocol-only'],
+          segments: [this.config.mediaMode],
           engine: {rule: 'build/engine/run.js', pid: this.engine?.pid ?? null},
           control: this.control ? {
             statusUrl: this.control.urls.statusUrl,
@@ -733,6 +773,9 @@ class HeadlessBenchRun {
           `profile:${this.config.profile}`,
           `transport:${this.config.transport.type}`,
           `media:${this.config.mediaMode}`,
+          ...(this.config.mediaMode === 'decode-sample' && this.decodeSampleResult
+            ? [`decode-sample:${this.decodeSampleResult.ok ? 'ok' : 'failed'}`]
+            : []),
           ...(this.config.strict ? ['strict:enabled'] : []),
           ...(this.evidenceTier ? [`tier:${this.evidenceTier}`] : [])
         ];
@@ -815,7 +858,7 @@ async function createBenchRun(config, options = {}) {
       configSha256: configHash,
       metadata: {...sanitizeValue(config.metadata), transport: config.transport.type, observer: run.observer, benchmark: 'headless-phase1'},
       mcarplayCandidateSha: process.env.MCARPLAY_CANDIDATE_SHA,
-      enabledFlags: ['headless', 'protocol-only', 'no-electron']
+      enabledFlags: ['headless', config.mediaMode, 'no-electron']
     });
   } catch (error) {
     if (state.ephemeral) {

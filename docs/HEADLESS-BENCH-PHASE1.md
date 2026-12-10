@@ -116,5 +116,5 @@ macOS 无法验证 Windows 蓝牙/WLAN/USB 物理链路；`tests/bench-runner.te
 
 ## 8. Phase 1 边界
 
-- 只支持 `wireless-hotspot` 与 `wireless-lan`；有线 USB、`decode-sample`、`capture`、`mock-suite`、`daemon` 与四维覆盖率属于后续 Phase。
+- 只支持 `wireless-hotspot` 与 `wireless-lan`；有线 USB、`capture`、`daemon` 属于后续 Phase。Phase 3 已加入 `decode-sample`、`mock-suite` 与四维覆盖率，见 [HEADLESS-BENCH-PHASE3.md](./HEADLESS-BENCH-PHASE3.md)。
 - 场景运行器仍复用现有 `ScenarioRunner` / `StrictConformanceMonitor`；`BenchReceiverCore` 抽取与旧桌面代码清理在 Phase 2 完成。

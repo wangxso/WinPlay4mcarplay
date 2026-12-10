@@ -17,6 +17,25 @@ export interface StrictViolation {
   actual?: number | string
 }
 
+/** Stable code list consumed by coverage and negative-matrix tooling. */
+export const STRICT_RULE_CODES = [
+  'SCREEN_RECOVERY_BLACK_FRAME',
+  'SCREEN_RECOVERY_FRAME_MISSING',
+  'H264_B_FRAME',
+  'H264_IDR_MISSING_PARAMETER_SETS',
+  'MEDIA_FRAME_PTS_NOT_MONOTONIC',
+  'IDR_RESPONSE_TIMEOUT',
+  'FEEDBACK_JITTER',
+  'MODE_STREAM_STOP_TIMEOUT',
+  'AUDIO_WITHOUT_MAIN_AUDIO_OWNERSHIP',
+  'AUDIO_CLOCK_DRIFT',
+  'AUDIO_FORMAT_UNSUPPORTED',
+  'AUDIO_FRAME_INVALID',
+  'MEDIA_TIMESTAMP_NOT_MONOTONIC',
+  'AV_TIMESTAMP_OFFSET',
+  'VIDEO_DIMENSIONS_MISMATCH'
+] as const
+
 export interface VehicleRunSummary {
   schema: 'winplay-vehicle-run/v1'
   profileId: string

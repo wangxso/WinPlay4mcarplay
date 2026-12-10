@@ -5,10 +5,11 @@ const path = require('node:path');
 const HIGH_FREQUENCY = new Set(['video.frame', 'audio.packet']);
 
 class ProtocolMediaSink {
-  constructor({engineRoot, now = () => Date.now()} = {}) {
+  constructor({engineRoot, now = () => Date.now(), decodeSample = null} = {}) {
     this.now = now;
     this.nalu = require(path.join(engineRoot, 'build/engine/protocol/nalu.js'));
     this.media = require(path.join(engineRoot, 'build/engine/media.js'));
+    this.decodeSample = decodeSample;
     this.video = {
       generation: 0,
       codec: null,
@@ -63,6 +64,11 @@ class ProtocolMediaSink {
     this.video.width = Number.isFinite(dimensions.width) ? dimensions.width : (Number.isFinite(message.width) ? message.width : undefined);
     this.video.height = Number.isFinite(dimensions.height) ? dimensions.height : (Number.isFinite(message.height) ? message.height : undefined);
     this.video.lengthSize = Number.isInteger(dimensions.lengthSize) ? dimensions.lengthSize : 4;
+    if (this.decodeSample && detected.codec === 'h264' && detected.codecData.length) {
+      try {
+        this.decodeSample.videoConfig(detected.codecData, {lengthSize: this.video.lengthSize});
+      } catch {}
+    }
     this.video.firstFrameAt = null;
     this.video.lastTimestamp = null;
     this.video.windowFrames = 0;
@@ -98,6 +104,7 @@ class ProtocolMediaSink {
       if (info.isIdr) this.video.idrFrames++;
       if (info.containsBFrame) this.video.bFrames++;
       if (info.isIdr && (!info.hasSpsBeforeIdr || !info.hasPpsBeforeIdr)) this.video.missingParameterSets++;
+      if (this.decodeSample && info.isIdr) this.decodeSample.videoFrame(data, {lengthSize: this.video.lengthSize, isIdr: true});
     }
     if (at - this.video.windowStartedAt >= 1000) {
       this.video.fps = Math.round((this.video.windowFrames * 1000 / (at - this.video.windowStartedAt)) * 10) / 10;
@@ -212,8 +219,13 @@ class ProtocolMediaSink {
           maxClockDriftMs: state.maxClockDriftMs,
           lastClockDriftMs: state.lastClockDriftMs
         }))
-      }
+      },
+      decodeSample: this.decodeSample?.result ? {...this.decodeSample.result} : null
     };
+  }
+
+  async flush() {
+    return this.decodeSample ? this.decodeSample.flush() : null;
   }
 }
 

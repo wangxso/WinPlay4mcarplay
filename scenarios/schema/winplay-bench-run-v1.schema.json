@@ -11,7 +11,7 @@
     "profile": { "type": "string", "minLength": 1, "maxLength": 128, "default": "off" },
     "scenario": { "type": ["string", "null"], "maxLength": 2048 },
     "strict": { "type": "boolean", "default": false },
-    "mediaMode": { "const": "protocol-only", "default": "protocol-only" },
+    "mediaMode": { "enum": ["protocol-only", "decode-sample"], "default": "protocol-only" },
     "transport": {
       "type": "object",
       "additionalProperties": false,

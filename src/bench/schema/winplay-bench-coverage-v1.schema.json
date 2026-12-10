@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/wangxso/WinPlay4mcarplay/blob/main/src/bench/schema/winplay-bench-coverage-v1.schema.json",
+  "title": "WinPlay Bench Coverage Report v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "generatedAt", "runsDir", "runCount", "evidenceTiers", "dimensions", "runs", "requirements"],
+  "properties": {
+    "schema": {"const": "winplay-bench-coverage/v1"},
+    "generatedAt": {"type": "string", "format": "date-time"},
+    "runsDir": {"type": "string"},
+    "runCount": {"type": "integer", "minimum": 0},
+    "evidenceTiers": {"type": "array", "items": {"type": ["string", "null"]}},
+    "dimensions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["codeCoverage", "vehicleProfiles", "capabilities", "faultsAndStrict"],
+      "properties": {
+        "codeCoverage": {
+          "type": "object",
+          "required": ["status", "format", "inputFiles", "summary", "targets", "warnings"],
+          "properties": {
+            "status": {"enum": ["available", "missing"]},
+            "format": {"const": "v8-precise-coverage"},
+            "inputFiles": {"type": "array", "items": {"type": "string"}},
+            "summary": {
+              "type": "object",
+              "required": ["scripts", "functions", "functionsCovered", "percent"],
+              "properties": {
+                "scripts": {"type": "integer", "minimum": 0},
+                "functions": {"type": "integer", "minimum": 0},
+                "functionsCovered": {"type": "integer", "minimum": 0},
+                "percent": {"type": ["number", "null"], "minimum": 0, "maximum": 100}
+              }
+            },
+            "targets": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "label", "scripts", "functions", "functionsCovered", "percent"]
+              }
+            },
+            "warnings": {"type": "array", "items": {"type": "string"}}
+          }
+        },
+        "vehicleProfiles": {
+          "type": "object",
+          "required": ["expectedProfiles", "tiers", "matrix"],
+          "properties": {
+            "expectedProfiles": {"type": "array", "items": {"type": "string"}},
+            "tiers": {"type": "object"},
+            "matrix": {"type": "array"}
+          }
+        },
+        "capabilities": {
+          "type": "object",
+          "required": ["expected", "covered", "passed", "coveragePercent", "tags"],
+          "properties": {
+            "expected": {"type": "integer", "minimum": 0},
+            "covered": {"type": "integer", "minimum": 0},
+            "passed": {"type": "integer", "minimum": 0},
+            "coveragePercent": {"type": "number", "minimum": 0, "maximum": 100},
+            "tags": {"type": "array"}
+          }
+        },
+        "faultsAndStrict": {
+          "type": "object",
+          "required": ["faultActions", "strictRules", "summary"],
+          "properties": {
+            "faultActions": {"type": "array"},
+            "strictRules": {"type": "array"},
+            "summary": {"type": "object"}
+          }
+        }
+      }
+    },
+    "runs": {"type": "array"},
+    "requirements": {
+      "type": "object",
+      "required": ["l2MockProfilesComplete", "allFaultActionsValidated", "allStrictRulesValidated", "v8CoverageAvailable"],
+      "properties": {
+        "l2MockProfilesComplete": {"type": "boolean"},
+        "allFaultActionsValidated": {"type": "boolean"},
+        "allStrictRulesValidated": {"type": "boolean"},
+        "v8CoverageAvailable": {"type": "boolean"}
+      }
+    }
+  }
+}

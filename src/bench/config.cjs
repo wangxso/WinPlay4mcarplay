@@ -6,7 +6,7 @@ const {createHash, randomBytes} = require('node:crypto');
 
 const SCHEMA = 'winplay-bench-run/v1';
 const TOP_LEVEL = new Set(['schema', 'runId', 'profile', 'scenario', 'strict', 'mediaMode', 'transport', 'auth', 'state', 'timeouts', 'hooks', 'outputDir', 'observer', 'port', 'metadata']);
-const MEDIA_MODES = new Set(['protocol-only']);
+const MEDIA_MODES = new Set(['protocol-only', 'decode-sample']);
 const TRANSPORTS = new Set(['wireless-hotspot', 'wireless-lan']);
 const HOOK_NAMES = new Set(['onPreflightFailed', 'onReceiverReady', 'onSessionEstablished', 'onFaultApplied', 'onViolation', 'onRunCompleting', 'onRunFinished']);
 const HOOK_ERRORS = new Set(['warn', 'env-error', 'fail-run']);
@@ -172,7 +172,7 @@ function validateConfig(value, {sourcePath = null, root = path.resolve(__dirname
   if (state.dir) state.dir = resolvePath(state.dir, base);
   if (state.seedFrom) state.seedFrom = resolvePath(state.seedFrom, base);
   const mediaMode = raw.mediaMode || 'protocol-only';
-  if (!MEDIA_MODES.has(mediaMode)) throw codedError('MEDIA_MODE_UNSUPPORTED', 'Phase 1 supports mediaMode=protocol-only');
+  if (!MEDIA_MODES.has(mediaMode)) throw codedError('MEDIA_MODE_UNSUPPORTED', 'mediaMode must be protocol-only or decode-sample');
   return {
     schema: SCHEMA,
     runId: runId(raw.runId),

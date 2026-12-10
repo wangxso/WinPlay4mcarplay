@@ -195,6 +195,12 @@ async function preflight(config, options = {}) {
     });
   }
 
+  if (config.mediaMode === 'decode-sample') {
+    const {preflightDecodeSample} = require('./decode-sample.cjs');
+    const decode = preflightDecodeSample();
+    record('ffmpeg', decode.ok, decode.detail, decode.code);
+  }
+
   let transport;
   if (!paths.fake) transport = await capture('transport', 'NETWORK_NOT_READY', () => resolveTransport(config, paths, options));
   else transport = await capture('transport', 'NETWORK_NOT_READY', () => resolveTransport(config, paths, options));
