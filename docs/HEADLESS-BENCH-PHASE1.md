@@ -1,6 +1,6 @@
 # WinPlay Headless Bench — Phase 1
 
-- **状态**：已实现，等待 Windows 台架验收
+- **状态**：已实现；Phase 2 已在其上完成有线统一与 Electron 桌面移除
 - **目标**：在完全不启动 Electron 的前提下，用纯 Node.js 完成一次无线 Live 会话、Hook 回调、只读观测与统一证据落盘
 - **上游设计**：[BENCH-ARCHITECTURE.md](./BENCH-ARCHITECTURE.md)
 
@@ -19,7 +19,7 @@
 | 证据 | `<outputDir>/<runId>/` 下合并 `manifest.json`、`trace.ndjson`、`conformance.json`、`summary.json`、`samples/`、`external/` |
 | 退出码 | `0` PASS、`1` PRODUCT_FAIL、`2` ENV_ERROR、`3` TIMEOUT |
 
-现有 Electron 桌面入口、UI、audio host 和 MacPlay 代码未删除；Phase 1 与它们并存，Phase 2 再清理旧桌面形态。
+Phase 2 已移除 Electron 桌面入口、UI、audio host、系统媒体、更新器与 MacPlay 桌面后端；当前仓库只保留纯 Node 台架与原生 BT/WLAN/USB 桥接。
 
 `transport.enginePort` 默认 `17000`；同机并行多实例时可显式分配不同端口，预检会同时检查引擎端口和 Control 端口。
 
@@ -116,5 +116,5 @@ macOS 无法验证 Windows 蓝牙/WLAN/USB 物理链路；`tests/bench-runner.te
 
 ## 8. Phase 1 边界
 
-- 只支持 `wireless-hotspot` 与 `wireless-lan`；有线 USB、`decode-sample`、`capture`、`mock-suite`、`daemon` 与四维覆盖率属于后续 Phase。
-- 场景运行器仍复用现有 `ScenarioRunner` / `StrictConformanceMonitor`；`BenchReceiverCore` 抽取与旧桌面代码清理在 Phase 2 完成。
+- Phase 1 只支持 `wireless-hotspot` 与 `wireless-lan`；有线 USB 已在 Phase 2 接入。
+- `decode-sample`、`capture`、`mock-suite`、`daemon` 与四维覆盖率仍属于后续 Phase。

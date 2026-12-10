@@ -1,5 +1,7 @@
 # WinPlay 无头自动化测试台架架构方案（WinPlay Bench）
 
+> **实施状态（Phase 2）**：共享 `BenchReceiverCore`、有线 USB NCM 统一接入、Profile 行为下沉和 Electron 桌面产品移除已落地。Phase 3/4 的 Mock Sender、decode-sample、coverage 与 daemon 仍保持未实现。当前验收入口见 [HEADLESS-BENCH-PHASE2.md](./HEADLESS-BENCH-PHASE2.md)。
+
 - **文档状态**：定稿（Architecture Baseline）
 - **适用范围**：WinPlay 测试台架演进与重构（面向无人值守、CI/CD 全量自动化、矩阵回归与覆盖率度量）
 - **Phase 1 实施状态**：已落地（纯 Node Runner / protocol-only Sink / 声明式配置 / Control+SSE / Hook / 只读观测页），见 [HEADLESS-BENCH-PHASE1.md](./HEADLESS-BENCH-PHASE1.md)

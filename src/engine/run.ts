@@ -17,8 +17,16 @@ import { closeMedia,micPacket,reportAudioTransport } from './media'
 import { accessPointIdentifier, receiverNetwork } from './networkMode'
 import { HandoffRecovery } from './handoffRecovery'
 import { VideoFrameGate } from './videoFrameGate'
-import { createTestBenchPlan } from './testBench'
-import { FaultAdapter } from './bench/faultAdapter'
+import {
+  BenchReceiverCore,
+  closeBenchSocket,
+  createReceiverFaultRuntime,
+  handleCommonReceiverCommand,
+  installBenchSocketFault,
+  instrumentIapLink,
+  loadReceiverIcons
+} from './core'
+import type { FaultAdapter } from './bench/faultAdapter'
 const send=(msg:any)=>{if(process.connected)process.send?.(msg)}
 // Upstream raw diagnostics contain phone identifiers and network addresses.
 // The release exposes only our explicit status messages and numeric metrics.
@@ -31,41 +39,26 @@ let mbuxDesktopTimer:NodeJS.Timeout|undefined,mbuxScreenSuspended=false,mbuxReco
 let playing:NowPlaying|undefined
 let bluetoothReleased=false
 let benchRebootTimer:NodeJS.Timeout|undefined
-let benchScenarioEnabled=false,benchGeneration=0,strictConformanceEnabled=false,strictRunStartedAtMs=0,scenarioScreenReturnTimer:NodeJS.Timeout|undefined,scenarioForceKeyframeAfterReturn=false
+let benchScenarioEnabled=false,benchGeneration=0,strictConformanceEnabled=false,scenarioScreenReturnTimer:NodeJS.Timeout|undefined,scenarioForceKeyframeAfterReturn=false
 let benchFaults:FaultAdapter|undefined
+let receiverCore:BenchReceiverCore|undefined
 const benchStacks=new Map<number,CpStack>(),benchSessionConfigs=new Map<number,any>(),benchLinks=new Map<string,IapLink>(),benchControlSockets=new Map<number,net.Socket>()
-const benchBlackholedLinks=new WeakSet<IapLink>()
 const benchRecordedGenerations=new Set<number>(),benchPendingResets=new Map<number,number|undefined>(),benchResetTimers=new Map<number,NodeJS.Timeout>()
 let benchScenarioIdentitySets:any[]=[],benchScenarioProfiles:any[]=[],activeBenchConfig:any,activeBenchHandoff:any
 function scheduleBenchReset(generation:number,afterRecordMs=0){const old=benchResetTimers.get(generation);if(old)clearTimeout(old);const timer=setTimeout(()=>{benchResetTimers.delete(generation);if(generation===benchGeneration)shutdown();else benchObservation('fault.applied',{generation,action:'resetReceiver',outcome:'stale-generation-skipped'})},Math.max(0,afterRecordMs));timer.unref?.();benchResetTimers.set(generation,timer)}
-function monotonicNowMs():number{const clock=(process as any).hrtime;return typeof clock?.bigint==='function'?Number(clock.bigint()/1_000_000n):Date.now()}
-function benchObservation(name:string,fields:Record<string,unknown>={}){if(!benchScenarioEnabled&&!strictConformanceEnabled)return;const generation=Number.isInteger(fields.generation)?Number(fields.generation):benchGeneration;if(name==='rtsp.record.completed'){benchRecordedGenerations.add(generation);if(benchPendingResets.has(generation)){scheduleBenchReset(generation,benchPendingResets.get(generation));benchPendingResets.delete(generation)}}benchFaults?.releaseOn(name,generation);const event={name,...fields,atMs:Math.max(0,monotonicNowMs()-strictRunStartedAtMs)};if(benchScenarioEnabled)send({type:'bench-observation',event});if(strictConformanceEnabled)send({type:'strict-observation',event})}
-function closeBenchSocket(socket:net.Socket|undefined,mode:string){if(!socket||socket.destroyed)return;if(mode==='blackhole'){(socket as any).__benchBlackholed=true;socket.pause();return}if(mode==='fin'||mode==='eof')socket.end();else socket.destroy()}
-function installBenchSocketFault(socket:net.Socket,transport:'rtsp-control',generation:number){
- if(!benchFaults)return
- const originalEmit=socket.emit.bind(socket);let incoming=Promise.resolve()
- ;(socket as any).emit=(event:string,...args:any[])=>{
-  if(event!=='data'||!Buffer.isBuffer(args[0]))return originalEmit(event,...args)
-  if((socket as any).__benchBlackholed)return true
-  const bytes=Buffer.from(args[0]);incoming=incoming.then(()=>new Promise<void>(resolve=>{const adapter=benchFaults;if(!adapter){originalEmit('data',bytes);resolve();return}void adapter.intercept({transport,direction:'in',generation},bytes,payload=>{originalEmit('data',payload);resolve()}).then(forwarded=>{if(!forwarded)resolve()},error=>{resolve();socket.destroy(error instanceof Error?error:undefined)})}))
-  return true
- }
- const originalWrite=socket.write.bind(socket);let outgoing=Promise.resolve()
- ;(socket as any).write=(chunk:any,...args:any[])=>{
-  const callback=args.find(value=>typeof value==='function'),encoding=typeof args[0]==='string'?args[0]:undefined
-  if((socket as any).__benchBlackholed){queueMicrotask(()=>callback?.());return true}
-  const bytes=Buffer.isBuffer(chunk)?Buffer.from(chunk):Buffer.from(String(chunk),encoding as BufferEncoding|undefined)
-  const bufferEncoding=encoding as BufferEncoding|undefined
-  outgoing=outgoing.then(()=>new Promise<void>(resolve=>{const adapter=benchFaults;if(!adapter){if(bufferEncoding)originalWrite(bytes,bufferEncoding,callback);else originalWrite(bytes,callback);resolve();return}void adapter.intercept({transport,direction:'out',generation},bytes,payload=>{if(bufferEncoding)originalWrite(payload,bufferEncoding,callback);else originalWrite(payload,callback);resolve()}).then(forwarded=>{if(!forwarded){callback?.();resolve()}},error=>{callback?.(error);resolve();socket.destroy(error instanceof Error?error:undefined)})}))
-  return true
- }
+function benchObservation(name:string,fields:Record<string,unknown>={}){
+ if(!receiverCore)return
+ const generation=Number.isInteger(fields.generation)?Number(fields.generation):benchGeneration
+ if(name==='rtsp.record.completed'){benchRecordedGenerations.add(generation);if(benchPendingResets.has(generation)){scheduleBenchReset(generation,benchPendingResets.get(generation));benchPendingResets.delete(generation)}}
+ receiverCore.observe(name,{...fields,generation})
 }
 function installBenchFaultRuntime(){
- benchFaults=benchScenarioEnabled?new FaultAdapter({
+ if(!receiverCore){benchFaults=undefined;return}
+ benchFaults=createReceiverFaultRuntime(receiverCore,{
   close:(transport,mode,generation)=>{
    if(transport==='rtsp-control'){closeBenchSocket(benchControlSockets.get(generation),mode);return}
-   if(transport==='iap-rfcomm'||transport==='iap-tunnel'){const link=benchLinks.get(`${generation}:${transport}`);if(mode==='blackhole'){if(link)benchBlackholedLinks.add(link);link?.setBenchBlackhole()}else link?.close();return}
-   if(transport==='discovery'){if(generation>=Math.max(1,benchGeneration))bonjour?.closeBenchTransport(mode);else benchObservation('fault.applied',{generation,action:'close',transport,outcome:'stale-generation-skipped'});return}
+   if(transport==='iap-rfcomm'||transport==='iap-tunnel'){const link=benchLinks.get(`${generation}:${transport}`);if(mode==='blackhole')link?.setBenchBlackhole();else link?.close();return}
+   if(transport==='discovery'){if(generation>=Math.max(1,benchGeneration))bonjour?.closeBenchTransport(mode);return}
    benchStacks.get(generation)?.closeBenchTransport(transport,mode)
   },
   replaceIdentity:(target,identityId,generation)=>{
@@ -73,15 +66,14 @@ function installBenchFaultRuntime(){
    if(generation>=benchGeneration&&target==='control'){const config=benchSessionConfigs.get(generation)||activeBenchConfig;if(config)Object.assign(config,{deviceName:identity.name,deviceModel:identity.model,manufacturer:identity.manufacturer,sourceVersion:identity.sourceVersion,oemLabel:identity.manufacturer});if(activeBenchHandoff)Object.assign(activeBenchHandoff,{receiverName:identity.name,receiverModel:identity.model,receiverManufacturer:identity.manufacturer,receiverSourceVersion:identity.sourceVersion})}
    if(generation>=Math.max(1,benchGeneration)&&target==='discovery')bonjour?.setReceiverIdentity({name:identity.name,model:identity.model,sourceVersion:identity.sourceVersion})
    if(generation>=Math.max(1,benchGeneration)&&target==='probe')bonjour?.setProbeDeviceId(identity.deviceId||identity.id.replace(/[^a-f0-9]/gi,'').padEnd(12,'0').slice(0,12))
-   benchObservation('fault.applied',{generation,action:'replaceIdentity',target,identityId})
   },
   rotateNetwork:(profileId,generation)=>{
    const profile=benchScenarioProfiles.find(value=>value.id===profileId);if(!profile)throw new Error('unknown bench network profile id')
    if(generation>=benchGeneration&&activeBenchHandoff){activeBenchHandoff.ssid=profile.ssid;activeBenchHandoff.channel=profile.channel}
    benchObservation('network.profile.rotated',{generation,profileId,bindingId:profile.bindingId||'',security:profile.security,channel:profile.channel,physicalAssociation:'external-fixture',applied:generation>=Math.max(1,benchGeneration)})
   },
-  resetReceiver:(generation,afterRecordMs)=>{if(generation<benchGeneration){benchObservation('fault.applied',{generation,action:'resetReceiver',outcome:'stale-generation-skipped'});return}if(benchRecordedGenerations.has(generation))scheduleBenchReset(generation,afterRecordMs);else benchPendingResets.set(generation,afterRecordMs)}
- }):undefined
+  resetReceiver:(generation,afterRecordMs)=>{if(generation<benchGeneration)return;if(benchRecordedGenerations.has(generation))scheduleBenchReset(generation,afterRecordMs);else benchPendingResets.set(generation,afterRecordMs)}
+ })
 }
 const handshakeStatuses=new Set(['连接iPhone蓝牙RFCOMM服务','iPhone已接受配件识别','MFi认证已通过，等待CarPlay请求','已发送CarPlay参数，等待iPhone网络连接','CarPlay会话已建立，等待视频','已收到视频配置'])
 const status=(s:string,detail='')=>send({type:hadVideo&&handshakeStatuses.has(s)?'diagnostic':'status',status:s,detail})
@@ -92,7 +84,46 @@ function nativeList(){return new Promise<any>((resolve,reject)=>{const p=spawn(p
 function network(cfg:any){const nics=os.networkInterfaces(),selected=nics[cfg.networkInterface];if(!selected)throw new Error('请选择接收端网络接口：移动热点虚拟接口或现有局域网Wi-Fi接口')
  return receiverNetwork(selected)
 }
-async function begin(cfg:any){attemptStarted=Date.now();strictRunStartedAtMs=monotonicNowMs();settings=cfg;currentFps=cfg.fps;stopRequested=false;bluetoothReleased=false;controlConnections=0;networkConfirmed=false;mbuxScreenSuspended=false;mbuxRecoveryAwaitingFrame=false;if(mbuxDesktopTimer)clearTimeout(mbuxDesktopTimer);mbuxDesktopTimer=undefined;let controlSequence=0;const listeningPort=Number.isInteger(cfg.port)&&cfg.port>=1&&cfg.port<=65535?cfg.port:17000;const bench=createTestBenchPlan(cfg.testBenchProfile,{mfi32SilentSeen:cfg.testBenchMfi32SilentSeen===true,crashOnPostRecordIapLink:cfg.testBenchCrashIapLink,crashOnTunnelType130:cfg.testBenchCrashTunnel130,strictMbux:cfg.testBenchStrictMbux!==false});diagnostic('接收进程启动',{mode:cfg.wirelessMode,requestedFps:cfg.fps,width:cfg.width,height:cfg.height,testBench:bench.id,reference:bench.reference||undefined,sourceCanvas:bench.sourceCanvas,airplayVideo:bench.airplayVideo,receiverCanvas:bench.receiverCanvas,mainViewAreas:!bench.omitMainViewArea,setupViewAreas:!bench.omitSetupViewAreas});const signer=new LocalSigner(path.join(dataDir,'authentication'));const identity=loadOrCreateIdentity();const nic=network(cfg);diagnostic('网络参数选定',{family:nic.family,alternateFamily:nic.alternateFamily||'none',ipv6ScopeValid:!!nic.scope,channel:cfg.channel,accessPointProvided:!!cfg.accessPointMac});const bt=await nativeList();diagnostic('蓝牙枚举完成',{pairedDevices:bt.devices.length,selectedPresent:bt.devices.some((d:any)=>d.address===cfg.targetBluetooth)})
+async function begin(cfg:any){
+ attemptStarted=Date.now();settings=cfg;currentFps=cfg.fps;stopRequested=false;bluetoothReleased=false;controlConnections=0;networkConfirmed=false;mbuxScreenSuspended=false;mbuxRecoveryAwaitingFrame=false
+ if(mbuxDesktopTimer)clearTimeout(mbuxDesktopTimer);mbuxDesktopTimer=undefined
+ let controlSequence=0
+ const listeningPort=Number.isInteger(cfg.port)&&cfg.port>=1&&cfg.port<=65535?cfg.port:17000
+ const signer=new LocalSigner(path.join(dataDir,'authentication'));const identity=loadOrCreateIdentity();const nic=network(cfg)
+ diagnostic('网络参数选定',{family:nic.family,alternateFamily:nic.alternateFamily||'none',ipv6ScopeValid:!!nic.scope,channel:cfg.channel,accessPointProvided:!!cfg.accessPointMac})
+ const bt=await nativeList()
+ diagnostic('蓝牙枚举完成',{pairedDevices:bt.devices.length,selectedPresent:bt.devices.some((d:any)=>d.address===cfg.targetBluetooth)})
+ const deviceId=accessoryDeviceId(identity.pubRaw)
+ receiverCore=new BenchReceiverCore({
+  profileId:cfg.testBenchProfile,
+  width:cfg.width,
+  height:cfg.height,
+  fps:cfg.fps,
+  port:listeningPort,
+  deviceId,
+  btMac:bt.adapter,
+  networkScope:nic.scope,
+  mfi:signer,
+  icons:loadReceiverIcons(process.env.WINPLAY_RESOURCES!),
+  audioDevice:()=>settings.outputDevice||undefined,
+  audioInputDevice:()=>settings.inputDevice||undefined,
+  testBenchOptions:{
+   mfi32SilentSeen:cfg.testBenchMfi32SilentSeen===true,
+   crashOnPostRecordIapLink:cfg.testBenchCrashIapLink,
+   crashOnTunnelType130:cfg.testBenchCrashTunnel130,
+   strictMbux:cfg.testBenchStrictMbux!==false
+  },
+  strictConformance:strictConformanceEnabled,
+  benchScenario:benchScenarioEnabled,
+  transport:cfg.wirelessMode==='lan'?'wireless-lan':'wireless-hotspot',
+  send
+ })
+ const bench=receiverCore.plan
+ const config:any=receiverCore.config
+ config.audioVolume=(type:number)=>type===2?settings.callVolume:type===1?1:settings.mediaVolume
+ config.audioDevice=()=>settings.outputDevice||undefined
+ config.audioInputDevice=()=>settings.inputDevice||undefined
+ diagnostic('接收进程启动',{mode:cfg.wirelessMode,requestedFps:cfg.fps,width:cfg.width,height:cfg.height,testBench:bench.id,reference:bench.reference||undefined,sourceCanvas:bench.sourceCanvas,airplayVideo:bench.airplayVideo,receiverCanvas:bench.receiverCanvas,mainViewAreas:!bench.omitMainViewArea,setupViewAreas:!bench.omitSetupViewAreas})
  videoGate=new VideoFrameGate({send:frame=>send({type:'video-frame',...frame}),pause:paused=>(active||videoOwner)?.setMainVideoBackpressure(paused),requestKey:()=>(active||videoOwner)?.forceMainKeyframe()})
  if(stopRequested)return
  if(!bt.devices.some((d:any)=>d.address===cfg.targetBluetooth))throw new Error('请选择已在Windows中配对的iPhone')
@@ -100,17 +131,9 @@ async function begin(cfg:any){attemptStarted=Date.now();strictRunStartedAtMs=mon
 ode\
 ode.exe通过Windows防火墙，并检查路由器的访客网络或客户端隔离。可在iPhone上重新加入Wi-Fi，或改用本机移动热点。':'请确认iPhone已加入Windows移动热点，并检查当前网络接口和防火墙。'
  const armVideoDeadline=()=>{if(videoDeadline)clearTimeout(videoDeadline);videoDeadline=setTimeout(()=>{if(!hadVideo&&!stopRequested){status(networkConfirmed?'CarPlay视频连接超时':'iPhone网络连接超时',networkConfirmed?'请检查当前无线模式的网络接口和防火墙':networkWaitDetail);shutdown()}},45000)}
- const deviceId=accessoryDeviceId(identity.pubRaw)
- const icons=[256,512].map(size=>({widthPixels:size,heightPixels:size,data:fs.readFileSync(path.join(process.env.WINPLAY_RESOURCES!,'icons',`winplay-${size}.png`))}))
- const geometry=bench.airplayVideo??bench.display,infoIdentity=bench.infoIdentity
- const vehicleProfile={...bench.vehicleProfile,displays:bench.vehicleProfile.displays.map(display=>bench.id==='off'&&display.role==='main'?{...display,widthPixels:cfg.width,heightPixels:cfg.height,fps:cfg.fps}:display)}
- const profileMain=vehicleProfile.displays.find(display=>display.role==='main')!
- const profileCluster=vehicleProfile.displays.find(display=>display.role==='cluster')
- const activeWidth=geometry?.width??profileMain.widthPixels,activeHeight=geometry?.height??profileMain.heightPixels
- const activeArea=profileMain.viewAreas?.[profileMain.initialViewArea??0]
- const config:any={networkScope:nic.scope,deviceName:bench.identity.name,deviceModel:infoIdentity?.model??bench.identity.model,manufacturer:infoIdentity?.manufacturer??bench.identity.manufacturer,keepAliveSendStatsAsBody:bench.keepAliveSendStatsAsBody,deviceId,btMac:bt.adapter,sourceVersion:infoIdentity?.sourceVersion??bench.identity.sourceVersion,hevc:false,h264:true,main:{widthPixels:activeWidth,heightPixels:activeHeight,widthPhysicalMm:geometry?.widthPhysicalMm??profileMain.widthPhysicalMm,heightPhysicalMm:geometry?.heightPhysicalMm??profileMain.heightPhysicalMm,fps:geometry?.fps??profileMain.fps??cfg.fps,primaryInputDevice:profileMain.primaryInputDevice,featureFlags:profileMain.featureFlags,viewAreas:profileMain.viewAreas,initialViewArea:profileMain.initialViewArea,...(activeArea&&!bench.omitMainViewArea?{viewArea:activeArea}:{}),safeArea:profileMain.safeArea,safeAreaDrawOutside:profileMain.safeAreaDrawOutside},...(profileCluster?{cluster:{widthPixels:profileCluster.widthPixels,heightPixels:profileCluster.heightPixels,widthPhysicalMm:profileCluster.widthPhysicalMm,heightPhysicalMm:profileCluster.heightPhysicalMm,fps:profileCluster.fps,primaryInputDevice:profileCluster.primaryInputDevice,featureFlags:profileCluster.featureFlags,viewAreas:profileCluster.viewAreas,initialViewArea:profileCluster.initialViewArea,safeArea:profileCluster.safeArea,safeAreaDrawOutside:profileCluster.safeAreaDrawOutside,initialUrl:profileCluster.initialUrl}}:{}),vehicleProfile,strictConformance:cfg.strictConformance===true,port:listeningPort,entertainmentSampleRate:vehicleProfile.audio.sampleRate as 44100|48000,disableAudioOutput:bench.disableAudioOutput,audioVolume:(type:number)=>type===2?settings.callVolume:type===1?1:settings.mediaVolume,audioDevice:()=>settings.outputDevice||undefined,audioInputDevice:()=>settings.inputDevice||undefined,mfi:signer,oemLabel:bench.identity.manufacturer,icons,rightHandDrive:false,...bench.id==='carletter-mrkkoo'?{testBench:{crashOnPostRecordIapLink:bench.crashOnPostRecordIapLink===true,crashOnTunnelType130:bench.crashOnTunnelType130===true}}:bench.omitSetupViewAreas?{testBench:{omitSetupViewAreas:true}}:{},benchScenario:benchScenarioEnabled||strictConformanceEnabled}
  activeBenchConfig=config
- if(benchScenarioEnabled)config.benchFault=(transport:string,direction:'in'|'out',generation:number,payload:Buffer,forward:(payload:Buffer)=>void|Promise<void>,messageId?:string|number,path?:string)=>{const adapter=benchFaults;if(!adapter){forward(payload);return true}return adapter.intercept({transport:transport as any,direction,generation,messageId,path,protocolMessage:transport==='rtsp-control'&&messageId!==undefined},payload,forward)}
+ installBenchFaultRuntime()
+ benchObservation('run.started',{generation:0})
  let activeLink:IapLink,bootstrapAccessory:Accessory|undefined;const accessories=new Set<Accessory>(),openLinks=new Set<IapLink>()
  const applyGuard=(fps:number)=>{config.main.fps=fps;currentFps=fps;guard=new FrameRateFallback(fps,next=>{
   if(stopRequested||hadVideo)return
@@ -119,11 +142,10 @@ ode.exe通过Windows防火墙，并检查路由器的访客网络或客户端隔
   for(const stack of [...sessions])stack.stop();sessions.clear();applyGuard(next);guard?.negotiationStarted();if(next<=60)armVideoDeadline();send({type:'requested-fps',requested:settings.fps,attempt:next})
   bootstrapAccessory.startCarPlay(true).then(sent=>{if(!sent&&!stopRequested){status('帧率回退失败，请重新启动接收');shutdown()}}).catch(error=>{if(!stopRequested){diagnostic('帧率回退参数发送失败',errorInfo(error));status('帧率回退失败，请重新启动接收');shutdown()}})
  })};applyGuard(cfg.fps)
-server=net.createServer(socket=>{if(stopRequested||sessions.size>=8){socket.destroy();return}controlSockets.add(socket);controlConnections=controlSockets.size;if(!networkConfirmed)status('网络控制连接已到达','连接数：'+controlConnections);const stackConfig={...config,main:{...config.main}},stack=new CpStack(stackConfig);sessions.add(stack);stack.setAudioActive(true)
+server=net.createServer(socket=>{if(stopRequested||sessions.size>=8){socket.destroy();return}controlSockets.add(socket);controlConnections=controlSockets.size;if(!networkConfirmed)status('网络控制连接已到达','连接数：'+controlConnections);const generation=++benchGeneration;const {stack,config:stackConfig}=receiverCore!.createStack(generation);sessions.add(stack);stack.setAudioActive(true)
   const connectionId=++controlSequence;diagnostic('网络控制连接到达',{connection:connectionId,peerFamily:socket.remoteFamily,localPort:socket.localPort,peerPort:socket.remotePort});socket.on('error',error=>diagnostic('网络控制套接字错误',{connection:connectionId,...errorInfo(error)}));socket.on('close',hadError=>diagnostic('网络控制套接字关闭',{connection:connectionId,hadError,videoReceived:hadVideo}));
   let benchRecordAt=0
-  const generation=++benchGeneration
-  stack.setBenchGeneration(generation);installBenchSocketFault(socket,'rtsp-control',generation)
+  installBenchSocketFault(socket,benchFaults,generation)
   if(benchScenarioEnabled){benchStacks.set(generation,stack);benchSessionConfigs.set(generation,stackConfig);benchControlSockets.set(generation,socket);socket.on('close',()=>{benchStacks.delete(generation);benchSessionConfigs.delete(generation);benchControlSockets.delete(generation);benchObservation('transport.closed',{generation,transport:'rtsp-control',direction:'in'});benchObservation('session.closed',{generation,transport:'rtsp-control',direction:'in'})})}
   benchObservation('session.generation.started',{generation,transport:'rtsp-control',direction:'in'})
   stack.on('bench-observation',(event:Record<string,unknown>)=>benchObservation(String(event.name||'rtsp.setup.completed'),{...event,generation}))
@@ -136,30 +158,30 @@ server=net.createServer(socket=>{if(stopRequested||sessions.size>=8){socket.dest
    networkConfirmed=true;handoffRecovery?.networkConnected();if(networkDeadline){clearTimeout(networkDeadline);networkDeadline=undefined}if(first&&currentFps<=60)armVideoDeadline()
    diagnostic('CarPlay会话建立',{connection:connectionId});status('CarPlay会话已建立，等待视频');guard?.negotiationStarted()
   })
-  stack.on('record-written',()=>{if(bench.id==='carletter-mrkkoo'&&!benchRecordAt)benchRecordAt=Date.now()})
-  stack.on('test-bench-event',(event:Record<string,unknown>)=>{if(bench.id==='mbux-main-screen')send({type:'bench-event',profile:bench.id,event})})
+  stack.on('record-written',()=>{if(bench.rebootAfterRecordMs!==undefined&&!benchRecordAt)benchRecordAt=Date.now()})
+  stack.on('test-bench-event',(event:Record<string,unknown>)=>receiverCore!.emitProfileEvent(event))
   stack.on('host-screen-suspended',()=>{
-   if(bench.id!=='mbux-main-screen'||stopRequested||active!==stack)return
+   if(!bench.mainScreenHandoff||stopRequested||active!==stack)return
    mbuxScreenSuspended=true;mbuxRecoveryAwaitingFrame=false
    if(videoRecovery){clearTimeout(videoRecovery);videoRecovery=undefined}
    if(mbuxDesktopTimer)clearTimeout(mbuxDesktopTimer)
    status('当前在模拟车机桌面，控制/音频继续保持')
    mbuxDesktopTimer=setTimeout(()=>{
     mbuxDesktopTimer=undefined
-    if(mbuxScreenSuspended&&!stopRequested&&active===stack){send({type:'bench-event',profile:bench.id,event:{code:'mbux-desktop-10s'}});status('车机桌面已驻留超过10秒，会话仍保持')}
-   },10000)
+    if(mbuxScreenSuspended&&!stopRequested&&active===stack){receiverCore!.emitProfileEvent({code:'main-screen-desktop-resident',durationMs:bench.desktopResidenceMs});status('车机桌面已驻留超过10秒，会话仍保持')}
+   },bench.desktopResidenceMs??10000)
   })
   stack.on('test-bench-fault',(fault:{kind:string})=>{
-   if(bench.id!=='carletter-mrkkoo')return
+   if(bench.rebootAfterRecordMs===undefined)return
    const recordElapsedMs=benchRecordAt?Date.now()-benchRecordAt:0
-   const delayMs=Math.max(0,(bench.rebootAfterRecordMs??650)-recordElapsedMs)
+   const delayMs=Math.max(0,bench.rebootAfterRecordMs-recordElapsedMs)
    send({type:'bench-event',profile:bench.id,event:{code:'receiver-reboot-scheduled',kind:fault.kind,recordElapsedMs,delayMs}})
-   diagnostic('兼容性台架：CarLetter复位注入',{kind:fault.kind,recordElapsedMs,delayMs})
+   diagnostic('兼容性台架：按RECORD后延时注入接收端复位',{kind:fault.kind,recordElapsedMs,delayMs,profile:bench.id})
    if(!benchRebootTimer)benchRebootTimer=setTimeout(()=>{benchRebootTimer=undefined;diagnostic('兼容性台架：模拟接收端复位',{kind:fault.kind});shutdown()},delayMs)
   })
-  stack.on('video-config',(data:Buffer)=>{if(stopRequested||active&&active!==stack)return;videoOwner=stack;const generation=videoGate?.configure(data);diagnostic('视频配置到达',{connection:connectionId,generation,configBytes:data.length,requestedWidth:cfg.width,requestedHeight:cfg.height});if(bench.id==='mbux-main-screen'&&mbuxRecoveryAwaitingFrame)send({type:'bench-event',profile:bench.id,event:{code:'mbux-video-config'}});status('已收到视频配置');send({type:'video-config',data,generation,width:cfg.width,height:cfg.height})})
-  stack.on('video-frame',(data:Buffer)=>{if(stopRequested||active&&active!==stack)return;videoOwner=stack;receivedFrames++;totalVideoFrames++;if(videoRecovery){clearTimeout(videoRecovery);videoRecovery=undefined;diagnostic('视频通道恢复',{connection:connectionId});status('正在接收CarPlay视频')}if(mbuxRecoveryAwaitingFrame){mbuxRecoveryAwaitingFrame=false;send({type:'bench-event',profile:bench.id,event:{code:'mbux-video-first-frame'}})}if(!hadVideo){hadVideo=true;diagnostic('视频首帧到达',{connection:connectionId,frameBytes:data.length});guard?.videoStarted();if(videoDeadline)clearTimeout(videoDeadline);status('正在接收CarPlay视频');send({type:'connected'})}if(scenarioForceKeyframeAfterReturn&&active===stack){scenarioForceKeyframeAfterReturn=false;stack.forceMainKeyframe()}videoGate?.push(data,Number(process.hrtime.bigint()/1000n))})
-  stack.on('video-ended',()=>{if(hadVideo&&!stopRequested&&active===stack){videoGate?.recover('reconnect');if(videoRecovery)clearTimeout(videoRecovery);if(bench.id==='mbux-main-screen'&&mbuxScreenSuspended){videoRecovery=undefined;status('当前在模拟车机桌面，控制/音频继续保持');return}benchObservation('video.recovery.started',{generation,transport:'video-tcp',direction:'in'});status('视频通道正在重新连接');videoRecovery=setTimeout(()=>{status('视频通道恢复超时');shutdown()},8000)}})
+  stack.on('video-config',(data:Buffer)=>{if(stopRequested||active&&active!==stack)return;videoOwner=stack;const generation=videoGate?.configure(data);diagnostic('视频配置到达',{connection:connectionId,generation,configBytes:data.length,requestedWidth:cfg.width,requestedHeight:cfg.height});if(bench.mainScreenHandoff&&mbuxRecoveryAwaitingFrame)receiverCore!.emitProfileEvent({code:'main-screen-video-config'});status('已收到视频配置');send({type:'video-config',data,generation,width:cfg.width,height:cfg.height})})
+  stack.on('video-frame',(data:Buffer)=>{if(stopRequested||active&&active!==stack)return;videoOwner=stack;receivedFrames++;totalVideoFrames++;if(videoRecovery){clearTimeout(videoRecovery);videoRecovery=undefined;diagnostic('视频通道恢复',{connection:connectionId});status('正在接收CarPlay视频')}if(mbuxRecoveryAwaitingFrame){mbuxRecoveryAwaitingFrame=false;receiverCore!.emitProfileEvent({code:'main-screen-video-first-frame'})}if(!hadVideo){hadVideo=true;diagnostic('视频首帧到达',{connection:connectionId,frameBytes:data.length});guard?.videoStarted();if(videoDeadline)clearTimeout(videoDeadline);status('正在接收CarPlay视频');send({type:'connected'})}if(scenarioForceKeyframeAfterReturn&&active===stack){scenarioForceKeyframeAfterReturn=false;stack.forceMainKeyframe()}videoGate?.push(data,Number(process.hrtime.bigint()/1000n))})
+  stack.on('video-ended',()=>{if(hadVideo&&!stopRequested&&active===stack){videoGate?.recover('reconnect');if(videoRecovery)clearTimeout(videoRecovery);if(bench.mainScreenHandoff&&bench.suspendVideoRecovery&&mbuxScreenSuspended){videoRecovery=undefined;status('当前在模拟车机桌面，控制/音频继续保持');return}benchObservation('video.recovery.started',{generation,transport:'video-tcp',direction:'in'});status('视频通道正在重新连接');videoRecovery=setTimeout(()=>{status('视频通道恢复超时');shutdown()},8000)}})
   stack.on('session-ended',()=>{
    diagnostic('CarPlay会话结束',{connection:connectionId,wasActive:active===stack,videoReceived:hadVideo});
    sessions.delete(stack);const wasActive=active===stack;if(wasActive)active=undefined;stack.stop()
@@ -188,9 +210,10 @@ server=net.createServer(socket=>{if(stopRequested||sessions.size>=8){socket.dest
  },onWait:cfg.wirelessMode==='lan'?()=>{if(!stopRequested&&!networkConfirmed)status('仍在等待iPhone网络连接',networkWaitDetail)}:undefined})
  if(networkConfirmed)handoffRecovery.networkConnected()
  const bindAccessory=(link:IapLink,tunnel=false)=>{const previous=accessory;activeLink=link;openLinks.add(link);const linkGeneration=Math.max(1,benchGeneration),linkTransport=tunnel?'iap-tunnel':'iap-rfcomm',benchLinkKey=`${linkGeneration}:${linkTransport}`;const current=new Accessory(link,signer,handoff,{bootstrap:!tunnel,canStart:()=>!stopRequested&&!networkConfirmed,testBenchMfiMode:bench.mfiMode,benchScenario:benchScenarioEnabled||strictConformanceEnabled});accessory=current;accessories.add(current);if(!tunnel)bootstrapAccessory=current
-  current.on('test-bench-event',(event:object)=>send({type:'bench-event',profile:bench.id,event}))
+  current.on('test-bench-event',(event:object)=>receiverCore!.emitProfileEvent(event as Record<string,unknown>))
   current.on('bench-observation',(event:Record<string,unknown>)=>benchObservation(String(event.name||'iap.message.received'),{...event,generation:linkGeneration,transport:linkTransport}))
-  if(benchScenarioEnabled){const rawWriter=(current.link as any).writer.bind(current.link);current.link.setWriter(payload=>{if(payload.length===9&&(payload[4]&64)&&benchFaults){void benchFaults.intercept({transport:linkTransport,direction:'out',generation:linkGeneration,messageId:'ack'},payload,data=>{if(!benchBlackholedLinks.has(current.link))rawWriter(data)});return}rawWriter(payload)});benchLinks.set(benchLinkKey,current.link);benchObservation('iap.link.open',{generation:linkGeneration,transport:linkTransport,direction:'in'});current.link.on('ready',()=>benchObservation('iap.link.ready',{generation:linkGeneration,transport:linkTransport,direction:'in'}));const emitIap=current.link.emit.bind(current.link);current.link.emit=(event:string,...args:any[])=>{if(event==='csm'&&benchFaults){const id=Number(args[0]),payload=Buffer.alloc(6);payload.writeUInt16BE(0x4040,0);payload.writeUInt16BE(6,2);payload.writeUInt16BE(id,4);void benchFaults.intercept({transport:linkTransport,direction:'in',generation:linkGeneration,messageId:id},payload,()=>{emitIap('csm',...args)});return true}return emitIap(event,...args)};current.link.on('csm',(id:number)=>benchObservation(id===0x4301?'iap.csm.received':'iap.message.received',{generation:linkGeneration,transport:linkTransport,direction:'in',messageId:id}));const sendIap=current.link.send.bind(current.link);current.link.send=(data:Buffer,session=10)=>{if(session===10&&data.length>=6&&data.readUInt16BE(0)===0x4040&&benchFaults){const id=data.readUInt16BE(4);benchObservation('iap.message.sent',{generation:linkGeneration,transport:linkTransport,direction:'out',messageId:id,bytes:data.length});void benchFaults.intercept({transport:linkTransport,direction:'out',generation:linkGeneration,messageId:id},data,payload=>{sendIap(payload,session)});return}sendIap(data,session)}}
+  if(benchScenarioEnabled)benchLinks.set(benchLinkKey,current.link)
+  instrumentIapLink(current.link,{adapter:benchFaults,generation:linkGeneration,transport:linkTransport,observe:benchObservation})
   current.on('closed',()=>{openLinks.delete(link);accessories.delete(current);if(benchLinks.get(benchLinkKey)===link)benchLinks.delete(benchLinkKey)})
   current.on('availability',available=>{if(!tunnel&&!available&&negotiations)handoffRecovery?.cancel()})
   current.on('status',s=>{if(!stopRequested&&accessory===current){status(s);if(tunnel&&current.authenticated){bluetoothReleased=true;previous?.close();bluetooth?.kill()}}});current.on('negotiation',()=>{if(!stopRequested&&accessory===current){
@@ -214,41 +237,38 @@ server=net.createServer(socket=>{if(stopRequested||sessions.size>=8){socket.dest
  send({type:'started',requested:cfg.fps});status(cfg.wirelessMode==='lan'?'局域网接收已启动，请确认两端在同一Wi-Fi':'本机热点接收已启动，请让iPhone接入Windows移动热点')
 }
 function shutdown(){if(stopRequested)return;if(scenarioScreenReturnTimer)clearTimeout(scenarioScreenReturnTimer);scenarioScreenReturnTimer=undefined;benchObservation('run.stopped',{generation:benchGeneration});diagnostic('接收结束汇总',{lastStage,controlConnections,negotiations,totalVideoFrames,btReceivedBytes,btSentBytes,videoReceived:hadVideo,authenticated:!!accessory?.authenticated});stopRequested=true;if(benchRebootTimer)clearTimeout(benchRebootTimer);benchRebootTimer=undefined;for(const timer of benchResetTimers.values())clearTimeout(timer);benchResetTimers.clear();benchPendingResets.clear();if(mbuxDesktopTimer)clearTimeout(mbuxDesktopTimer);mbuxDesktopTimer=undefined;videoGate?.close();videoGate=undefined;videoOwner=undefined;playing?.close();guard?.cancel();handoffRecovery?.cancel();if(networkDeadline)clearTimeout(networkDeadline);if(videoRecovery)clearTimeout(videoRecovery);if(ticker)clearInterval(ticker);if(videoDeadline)clearTimeout(videoDeadline);for(const stack of [...sessions])stack.stop();sessions.clear();accessory?.close();setIapRelayFactory(undefined);bluetooth?.kill();closeMedia();bonjour?.destroy();server?.close();hadVideo=false;send({type:'stopped'});setTimeout(()=>process.exit(0),250).unref()}
+function mainScreenHandoff(action:'take'|'request',strict:boolean){
+ if(!receiverCore?.mainScreenHandoff)return
+ if(action==='take'){active?.takeMainScreen();return}
+ const requested=active?.requestCarPlayUi(strict)===true
+ if(!requested)return
+ mbuxScreenSuspended=false;mbuxRecoveryAwaitingFrame=true
+ if(mbuxDesktopTimer){clearTimeout(mbuxDesktopTimer);mbuxDesktopTimer=undefined}
+ if(videoRecovery)clearTimeout(videoRecovery)
+ status('已发送 requestUI，等待手机恢复主屏视频')
+ videoRecovery=setTimeout(()=>{videoRecovery=undefined;if(mbuxRecoveryAwaitingFrame&&!stopRequested){status('requestUI 后未收到视频首帧');shutdown()}},receiverCore.requestUiRecoveryMs)
+}
 process.on('message',async(msg:any)=>{try{
- if(msg.command==='start'){benchScenarioEnabled=typeof msg.settings?.benchScenarioId==='string'&&msg.settings.benchScenarioId.length>0;strictConformanceEnabled=msg.settings?.strictConformance===true;benchGeneration=0;benchStacks.clear();benchSessionConfigs.clear();benchLinks.clear();benchControlSockets.clear();benchRecordedGenerations.clear();benchPendingResets.clear();for(const timer of benchResetTimers.values())clearTimeout(timer);benchResetTimers.clear();benchScenarioIdentitySets=Array.isArray(msg.settings?.benchScenarioIdentities)?msg.settings.benchScenarioIdentities:[];benchScenarioProfiles=Array.isArray(msg.settings?.benchScenarioProfiles)?msg.settings.benchScenarioProfiles:[];activeBenchConfig=undefined;activeBenchHandoff=undefined;process.env.WINPLAY_BENCH_SCENARIO=benchScenarioEnabled?'1':'';installBenchFaultRuntime();await begin(msg.settings)}
- if(msg.command==='bench-install-action'&&benchFaults){const generation=Number(msg.generation)||0;await benchFaults.install(String(msg.actionId||'runtime-action'),{...msg.action,generation},generation)}
- if(msg.command==='bench-release-action'&&benchFaults)await benchFaults.releaseAction(String(msg.actionId||''))
- if(msg.command==='bench-release-resource'&&benchFaults)await benchFaults.release(msg.resource,Number(msg.generation)||0)
- if(msg.command==='stop')shutdown()
- if(msg.command==='mbux-take-main-screen'&&settings?.testBenchProfile==='mbux-main-screen')active?.takeMainScreen()
- if(msg.command==='mbux-request-ui'&&settings?.testBenchProfile==='mbux-main-screen'){
-  const requested=active?.requestCarPlayUi(msg.strict!==false)===true
-  if(requested){
-   mbuxScreenSuspended=false;mbuxRecoveryAwaitingFrame=true
-   if(mbuxDesktopTimer){clearTimeout(mbuxDesktopTimer);mbuxDesktopTimer=undefined}
-   if(videoRecovery)clearTimeout(videoRecovery)
-   status('已发送 requestUI，等待手机恢复主屏视频')
-   videoRecovery=setTimeout(()=>{videoRecovery=undefined;if(mbuxRecoveryAwaitingFrame&&!stopRequested){status('requestUI 后8秒未收到视频首帧');shutdown()}},8000)
-  }
- }
- if(msg.command==='bench-borrow-screen'){const stack=active||videoOwner,durationMs=Math.max(500,Math.min(10000,Number(msg.durationMs)||3000));if(scenarioScreenReturnTimer)clearTimeout(scenarioScreenReturnTimer);const borrowed=stack?.takeMainScreen()===true;benchObservation('screen.borrowed',{generation:benchGeneration,attributes:{durationMs,accepted:borrowed}});if(borrowed&&stack){scenarioScreenReturnTimer=setTimeout(()=>{scenarioScreenReturnTimer=undefined;const returned=stack.requestCarPlayUi(false);scenarioForceKeyframeAfterReturn=returned;benchObservation('screen.returned',{generation:benchGeneration,attributes:{accepted:returned}})},durationMs);scenarioScreenReturnTimer.unref?.()}}
- if(msg.command==='bench-set-view-area'){const index=Number(msg.index);for(const stack of sessions)stack.setMainViewArea(index)}
- if(msg.command==='bench-network-conditions'){const ipv6LinkLocalOnly=msg.ipv6LinkLocalOnly===true,mdnsDelayMs=Number(msg.mdnsDelayMs)||0;bonjour?.setBenchConditions({ipv6LinkLocalOnly,mdnsDelayMs});benchObservation('network.profile.rotated',{generation:benchGeneration,profileId:'control-network-conditions',family:ipv6LinkLocalOnly?'ipv6':'interface',mdnsDelayMs,ipv6LinkLocalOnly})}
- if(msg.command==='bench-audio-focus'){const owner=msg.owner==='phone'?'phone':'receiver',requested=String(msg.stream||'media'),focus=requested==='phone'?'call':requested;for(const stack of sessions){stack.setAudioActive(owner==='phone'&&focus!=='radio');stack.setStreamVolume(3,focus==='navigation'?0.2:focus==='call'?0.1:focus==='radio'?0:settings.mediaVolume,120);stack.setStreamVolume(4,focus==='navigation'?1:focus==='radio'?0:settings.mediaVolume,100);stack.setStreamVolume(2,focus==='call'?1:focus==='radio'?0:settings.callVolume,80)}benchObservation('mode.changed',{generation:benchGeneration,attributes:{resource:'MainAudio',resourceID:2,owner,stream:requested,action:owner==='phone'?'return':'preempt'}});benchObservation('audio.focus.changed',{generation:benchGeneration,attributes:{owner,stream:requested}})}
- if(msg.command==='bench-hid'&&active){if(msg.kind==='touch'){const x=Number(msg.x),y=Number(msg.y);if(Number.isFinite(x)&&Number.isFinite(y))active.sendTouches([{x:Math.min(1,Math.max(0,x)),y:Math.min(1,Math.max(0,y)),down:!!msg.down,id:0}])}else if(msg.kind==='knob'){if(msg.press!==undefined)active.sendKnobSelect(!!msg.press);else if(Number.isInteger(msg.steps))active.sendKnob({wheel:msg.steps})}else if(msg.kind==='media'&&Number.isInteger(msg.index)){active.sendMedia(msg.down===false?0:msg.index,msg.down===undefined)}else if(msg.kind==='telephony'&&Number.isInteger(msg.index)){active.sendTelephony(msg.down===false?0:msg.index,msg.down===undefined)}}
- if(msg.command==='request-keyframe')(active||videoOwner)?.forceMainKeyframe()
- if(msg.command==='video-ack')videoGate?.ack(msg)
- if(msg.command==='video-recover')videoGate?.recover(msg.reason==='ipc-overflow'?'ipc-overflow':'transport-overflow')
- if(msg.command==='touch'&&active){const {x,y,down}=msg;if(Number.isFinite(x)&&Number.isFinite(y))active.sendTouches([{x:Math.min(1,Math.max(0,x)),y:Math.min(1,Math.max(0,y)),down:!!down,id:0}])}
- if(msg.command==='media'&&Number.isInteger(msg.index)&&msg.index>=1&&msg.index<=5)active?.sendMedia(msg.index)
- if(msg.command==='siri')active?.invokeSiri()
- if(msg.command==='knob'&&active){
-  if(msg.action==='press'&&typeof msg.down==='boolean')active.sendKnobSelect(msg.down)
-  if(msg.action==='rotate'&&Number.isInteger(msg.steps)&&msg.steps!==0&&Math.abs(msg.steps)<=12)active.sendKnob({wheel:msg.steps})
- }
- if(msg.command==='seek'&&playing&&Number.isFinite(msg.ms)&&playing.seek(msg.ms))accessory?.seek(Math.round(playing.state.positionMs))
- if(msg.command==='audio'){settings.mediaVolume=Math.min(1,Math.max(0,Number(msg.mediaVolume)));settings.callVolume=Math.min(1,Math.max(0,Number(msg.callVolume)));for(const s of sessions){s.setStreamVolume(3,settings.mediaVolume,0);s.setStreamVolume(4,settings.mediaVolume,0);s.setStreamVolume(2,settings.callVolume,0)}}
- if(msg.command==='mic')micPacket(msg.id,Buffer.from(msg.data),msg.samples)
+ if(msg.command==='start'){benchScenarioEnabled=typeof msg.settings?.benchScenarioId==='string'&&msg.settings.benchScenarioId.length>0;strictConformanceEnabled=msg.settings?.strictConformance===true;benchGeneration=0;benchStacks.clear();benchSessionConfigs.clear();benchLinks.clear();benchControlSockets.clear();benchRecordedGenerations.clear();benchPendingResets.clear();for(const timer of benchResetTimers.values())clearTimeout(timer);benchResetTimers.clear();benchScenarioIdentitySets=Array.isArray(msg.settings?.benchScenarioIdentities)?msg.settings.benchScenarioIdentities:[];benchScenarioProfiles=Array.isArray(msg.settings?.benchScenarioProfiles)?msg.settings.benchScenarioProfiles:[];activeBenchConfig=undefined;activeBenchHandoff=undefined;receiverCore=undefined;benchFaults=undefined;process.env.WINPLAY_BENCH_SCENARIO=benchScenarioEnabled?'1':'';await begin(msg.settings);return}
+ if(msg.command==='stop'){shutdown();return}
+ const handled=await handleCommonReceiverCommand(msg,{
+  getActive:()=>active,
+  getVideoOwner:()=>videoOwner,
+  getSessions:()=>sessions,
+  getVideoGate:()=>videoGate,
+  getFaults:()=>benchFaults,
+  getSettings:()=>settings,
+  getGeneration:()=>benchGeneration,
+  observe:benchObservation,
+  supportsMainScreenHandoff:()=>receiverCore?.mainScreenHandoff===true,
+  mainScreenHandoff,
+  networkConditions:value=>{const ipv6LinkLocalOnly=value.ipv6LinkLocalOnly===true,mdnsDelayMs=Number(value.mdnsDelayMs)||0;bonjour?.setBenchConditions({ipv6LinkLocalOnly,mdnsDelayMs});benchObservation('network.profile.rotated',{generation:benchGeneration,profileId:'control-network-conditions',family:ipv6LinkLocalOnly?'ipv6':'interface',mdnsDelayMs,ipv6LinkLocalOnly})},
+  screenReturned:accepted=>{scenarioScreenReturnTimer=undefined;scenarioForceKeyframeAfterReturn=accepted},
+  trackScreenReturnTimer:timer=>{scenarioScreenReturnTimer=timer},
+  seek:positionMs=>{if(playing?.seek(positionMs))accessory?.seek(Math.round(playing.state.positionMs))},
+  microphone:(id,data,samples)=>micPacket(id,data,samples)
+ })
+ if(handled)return
  if(msg.command==='validate-auth'){validateAuthentication(Buffer.from(msg.key),Buffer.from(msg.cert));send({type:'auth-valid'})}
  if(msg.command==='import-auth'){validateAuthentication(Buffer.from(msg.key),Buffer.from(msg.cert));const dir=path.join(dataDir,'authentication');fs.mkdirSync(dir,{recursive:true});writeProtected(path.join(dir,'identity.pk8.dpapi'),Buffer.from(msg.key));writeProtected(path.join(dir,'certificate.p7b.dpapi'),Buffer.from(msg.cert));send({type:'auth-imported'});setTimeout(()=>process.exit(0),100)}
  }catch(e){diagnostic('命令执行失败',{command:msg.command,...errorInfo(e)});status((e as Error).message);shutdown()}})

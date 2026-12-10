@@ -74,7 +74,7 @@ test('Chery #149 keeps its three geometry spaces independent',()=>{
 test('MBUX bench changes only /info identity and enables keepAlive stats body',()=>{
  const plan=createTestBenchPlan('mbux-main-screen');
  assert.deepEqual(plan.infoIdentity,{manufacturer:'Mercedes-Benz',model:'MB_E-P-4',sourceVersion:'480.7.4'});
- assert.equal(plan.keepAliveSendStatsAsBody,true);assert.equal(plan.strictMbux,true);
+ assert.equal(plan.keepAliveSendStatsAsBody,true);assert.equal(plan.strictMbux,true);assert.equal(plan.strictMainScreenHandoff,true);
  assert.deepEqual(accessoryIdentity(plan),['WinPlay','WinPlay','Roylyl','1.3.0']);
  const info=buildInfoPlist(infoConfig(plan));
  assert.deepEqual([info.manufacturer,info.model,info.sourceVersion,info.keepAliveSendStatsAsBody],['Mercedes-Benz','MB_E-P-4','480.7.4',true]);
@@ -82,6 +82,7 @@ test('MBUX bench changes only /info identity and enables keepAlive stats body',(
  assert.equal(info.displays.length,1);assert.equal(info.displays[0].uuid,MAIN_UUID);assert.equal(info.hidDevices.length,4);
  assert.deepEqual(info.hidDevices.map(({uuid,displayUUID,name,hidDescriptor})=>({uuid,displayUUID,name,hidDescriptor})),baseline.hidDevices.map(({uuid,displayUUID,name,hidDescriptor})=>({uuid,displayUUID,name,hidDescriptor})));
  assert.equal(createTestBenchPlan('mbux-main-screen',{strictMbux:false}).strictMbux,false);
+ assert.equal(createTestBenchPlan('mbux-main-screen',{strictMbux:false}).strictMainScreenHandoff,false);
 });
 
 test('vehicle profile JSON drives display arrays, safe areas, HID descriptors, and audio capabilities',()=>{

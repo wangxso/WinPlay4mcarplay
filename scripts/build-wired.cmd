@@ -15,5 +15,4 @@ cl %opts% /Fo"%outputDir%\carkit-bridge.obj" /Fe"%outputDir%\WinPlay.CarKit.exe"
 if errorlevel 1 exit /b 1
 cl %opts% /Fo"%outputDir%\usb-topology.obj" /Fe"%outputDir%\WinPlay.UsbTopology.exe" "%sourceDir%\topology.cpp"
 if errorlevel 1 exit /b 1
-cl %opts% /LD /I"%~dp0..\node_modules\node-api-headers\include" /Fo"%outputDir%\window-sizing.obj" /Fe"%outputDir%\WinPlay.WindowSizing.node" "%sourceDir%\..\window-sizing.cpp" /link user32.lib comctl32.lib
 exit /b %errorlevel%

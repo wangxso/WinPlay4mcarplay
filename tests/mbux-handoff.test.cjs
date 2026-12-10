@@ -29,14 +29,14 @@ test('MBUX take-main-screen sends resource 1 take=1 and validates its correlated
  assert.equal(body.type,'changeModes');assert.deepEqual(body.params.resources,[{resourceID:1,transferType:1,transferPriority:500,takeConstraint:500,borrowConstraint:500}]);
  stack._onEventMessage(h.session,{method:'RTSP/1.0',path:'200',protocol:'OK',headers:{cseq:'1'},body:encodeBplist({status:0,params:{resources:[{resourceID:1,entity:2,permanentEntity:2}]}})});
  assert.equal(h.session.pendingChangeModesCseq,null);assert.equal(h.session.screenOwnedByAccessory,true);
- assert.deepEqual(events.at(-1),{code:'mbux-change-modes-result',ok:true,cseq:1,detail:'主屏归属已确认 entity=2 / permanentEntity=2'});
+ assert.deepEqual(events.at(-1),{code:'main-screen-change-modes-result',ok:true,cseq:1,detail:'主屏归属已确认 entity=2 / permanentEntity=2'});
 });
 
 test('MBUX changeModes rejects a missing response body or incorrect screen owner',()=>{
  for(const body of [Buffer.alloc(0),encodeBplist({status:0,params:{resources:[{resourceID:1,entity:1,permanentEntity:1}]}})]){
   const stack=new CpStack({mfi:{}}),h=eventSession(),events=[];stack._liveSession=h.session;stack.on('test-bench-event',event=>events.push(event));
   stack.takeMainScreen();stack._onEventMessage(h.session,{method:'RTSP/1.0',path:'200',protocol:'OK',headers:{cseq:'1'},body});
-  assert.equal(events.at(-1).code,'mbux-change-modes-result');assert.equal(events.at(-1).ok,false);assert.equal(h.session.screenOwnedByAccessory,false);
+  assert.equal(events.at(-1).code,'main-screen-change-modes-result');assert.equal(events.at(-1).ok,false);assert.equal(h.session.screenOwnedByAccessory,false);
  }
 });
 
@@ -49,18 +49,18 @@ test('strict MBUX requestUI waits for type-110 TEARDOWN and keeps audio streams 
  assert.deepEqual(h.session.audioMeta,[{type:100}]);assert.equal(stack.requestCarPlayUi(true),true);
  const request=eventRequest(h.writes[0]);assert.deepEqual(decodeBplist(request.body),{type:'requestUI'});
  assert.equal(h.session.screenSuspendedByHost,false);
- assert.equal(events.at(-1).code,'mbux-request-ui-result');assert.equal(events.at(-1).ok,true);
+ assert.equal(events.at(-1).code,'main-screen-request-ui-result');assert.equal(events.at(-1).ok,true);
 });
 
 test('modesChanged reports screen ownership and a resumed SETUP needs no second RECORD',async()=>{
  const stack=new CpStack({mfi:{},hevc:false}),h=eventSession(),events=[];stack.on('test-bench-event',event=>events.push(event));
  stack._handleCommand({method:'POST',path:'/command',protocol:'RTSP/1.0',headers:{},body:encodeBplist({type:'modesChanged',params:{resources:[{resourceID:1,entity:2}]}})},h.session);
- assert.deepEqual(events[0],{code:'mbux-mode-screen-2',screen:2});
+ assert.deepEqual(events[0],{code:'main-screen-mode-2',screen:2});
  h.session.screenTornDown=true;
  const response=await stack._handleSetup({method:'SETUP',path:'/stream',protocol:'RTSP/1.0',headers:{},body:encodeBplist({streams:[{type:110,streamConnectionID:41}]})},h.session);
  const body=decodeBplist(response.body);
  assert.equal(body.streams[0].type,110);assert.ok(body.streams[0].dataPort>0);assert.equal(h.session.recordResponseSent,true);
  assert.equal(h.session.screenTornDown,false);assert.ok(h.session.screen);
- assert.ok(events.some(event=>event.code==='mbux-main-screen-setup'&&event.recordAlreadyEstablished===true));
+ assert.ok(events.some(event=>event.code==='main-screen-setup'&&event.recordAlreadyEstablished===true));
  h.session.screen.stop();stack.stop();
 });

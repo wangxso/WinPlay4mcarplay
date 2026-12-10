@@ -28,14 +28,16 @@ function wiredIdentity(config, usbMuxInterface) {
   return csm(0x1d01, [...attrs].sort(([first], [second]) => first - second).map(([id, bytes]) => param(id, bytes)));
 }
 
-function wiredStartSession({ address, port, mac, publicKey }) {
+function wiredStartSession({ address, port, mac, publicKey, sourceVersion }) {
   if (net.isIP(address) !== 6 || address.includes('%') || !/^fe[89ab][a-f0-9]:/i.test(address)) throw new Error('Expected an unscoped link-local USB address.');
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new RangeError('Invalid USB listener port.');
   if (!/^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(mac)) throw new Error('Invalid USB adapter MAC.');
   if (typeof publicKey !== 'string' || !/^[0-9a-f]{64}$/i.test(publicKey)) throw new Error('Expected the receiver public key in hexadecimal.');
+  const version = sourceVersion === undefined ? '950.7.1' : String(sourceVersion);
+  if (!version || version.length > 128) throw new Error('Invalid receiver source version.');
   return csm(0x4301, [
     param(0, param(0, str(address))), param(2, u32(port)), param(3, str(mac.toUpperCase())),
-    param(4, str(publicKey.toLowerCase())), param(5, str('950.7.1'))
+    param(4, str(publicKey.toLowerCase())), param(5, str(version))
   ]);
 }
 

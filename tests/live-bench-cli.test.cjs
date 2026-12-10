@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const {parseArgs, waitForControl, loadActions, runLiveBench} = require('../scripts/winplay-live-bench.cjs');
+const {parseArgs, waitForControl, normalizeControl, loadActions, runLiveBench} = require('../scripts/winplay-live-bench.cjs');
 
 function temp(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -40,6 +40,21 @@ test('waitForControl rejects a failure file and accepts a matching ready endpoin
   const control = await waitForControl(file, {runId: 'run-a', timeoutMs: 100, sleep: async () => {}});
   assert.equal(control.scenarioId, 'fixture');
   await assert.rejects(waitForControl(file, {runId: 'run-b', timeoutMs: 0, sleep: async () => {}}), /runId run-a/);
+});
+
+test('the legacy live CLI accepts the Phase 1 v2 separate read/control tokens', () => {
+  const control = normalizeControl({
+    schema: 'winplay-bench-control/v2',
+    ok: true,
+    ready: true,
+    controlToken: 'control-token',
+    readToken: 'read-token',
+    controlUrl: 'http://127.0.0.1:1234/v1/control',
+    statusUrl: 'http://127.0.0.1:1234/v1/status'
+  });
+  assert.equal(control.controlUrl, 'http://127.0.0.1:1234/v1/control');
+  assert.equal(control.controlToken, 'control-token');
+  assert.equal(control.readToken, 'read-token');
 });
 
 test('actions accept an array or actions wrapper and remove CLI delayMs', () => {

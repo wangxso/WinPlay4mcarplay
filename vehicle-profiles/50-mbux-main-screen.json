@@ -14,5 +14,11 @@
     { "uuid": "2a2a2a2d", "name": "WinPlay Telephony", "displayId": "main", "kind": "telephony" }
   ],
   "audio": { "enabled": true, "sampleRate": 48000, "formatPreset": "standard-48k", "streamLabels": ["MainAudio", "AltAudio", "Entertainment"], "keepAliveSendStatsAsBody": true },
-  "behavior": { "strictMbux": true }
+  "behavior": {
+    "strictMainScreenHandoff": true,
+    "mainScreenHandoff": true,
+    "suspendVideoRecovery": true,
+    "desktopResidenceMs": 10000,
+    "requestUiRecoveryMs": 8000
+  }
 }

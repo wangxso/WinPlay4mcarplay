@@ -23,5 +23,3 @@ try{
 }finally{
  Remove-Item Env:WINPLAY_VS_SETUP -ErrorAction SilentlyContinue
 }
-
-& (Join-Path $PSScriptRoot 'build-media.ps1')

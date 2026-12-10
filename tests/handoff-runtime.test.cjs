@@ -18,6 +18,32 @@ async function receiver({interruptAt,fps=60}={}){
  class CpStack extends EventEmitter{hasVerifiedSession=false;constructor(){super();stacks.push(this)}setAudioActive(){}setBenchGeneration(generation){this.benchGeneration=generation}attachSocket(socket){this.socket=socket}stop(){this.stopped=true;this.emit('connection-closed')}}
  const fallbackModule={exports:{}};
  vm.runInNewContext(fs.readFileSync(require.resolve('../build/engine/frameRateFallback'),'utf8'),{exports:fallbackModule.exports,setTimeout:clock.setTimeout,clearTimeout:clock.clearTimeout});
+ const testBench=require('../build/engine/testBench');
+ class BenchReceiverCore{
+  constructor(options){
+   this.plan=testBench.createTestBenchPlan(options.profileId,options.testBenchOptions);
+   const main=this.plan.vehicleProfile.displays.find(display=>display.role==='main');
+   this.vehicleProfile=this.plan.vehicleProfile;
+   this.transport=options.transport;
+   this.scenarioEnabled=options.benchScenario===true;
+   this.strictEnabled=options.strictConformance===true;
+   this.send=options.send;
+   this.generationNumber=0;
+   this.config={main:{widthPixels:options.width,heightPixels:options.height,fps:options.fps,viewAreas:main.viewAreas},vehicleProfile:this.vehicleProfile,benchScenario:this.enabled};
+  }
+  get enabled(){return this.scenarioEnabled||this.strictEnabled}
+  get mainScreenHandoff(){return this.plan.mainScreenHandoff===true}
+  get requestUiRecoveryMs(){return this.plan.requestUiRecoveryMs||8000}
+  get desktopResidenceMs(){return this.plan.desktopResidenceMs||10000}
+  get suspendVideoRecovery(){return this.plan.suspendVideoRecovery===true}
+  setFaults(){}
+  getFaults(){return undefined}
+  setGeneration(generation){this.generationNumber=generation}
+  observe(name,fields={}){const event={name,...fields,atMs:0,generation:Number.isInteger(fields.generation)?fields.generation:this.generationNumber};if(this.scenarioEnabled)this.send?.({type:'bench-observation',event});if(this.strictEnabled)this.send?.({type:'strict-observation',event});return event}
+  emitProfileEvent(event){this.send?.({type:'bench-event',profile:this.plan.id,event})}
+  createStack(){return {stack:new CpStack(),config:{main:{...this.config.main}}}}
+ }
+ const coreModule={BenchReceiverCore,closeBenchSocket(){},createReceiverFaultRuntime:()=>undefined,handleCommonReceiverCommand:async()=>false,installBenchSocketFault(){},instrumentIapLink(){},loadReceiverIcons:()=>[],monotonicNowMs:()=>Date.now()};
  const phone='02:00:00:00:00:02',mac='02:00:00:00:00:01';
  const addresses=[{family:'IPv4',address:'192.0.2.2',netmask:'255.255.255.0',mac,internal:false},{family:'IPv6',address:'fe80::1',scopeid:12,mac,internal:false}];
  const modules={
@@ -26,7 +52,7 @@ async function receiver({interruptAt,fps=60}={}){
   'node:net':{createServer:callback=>{server=new EventEmitter();server.accept=callback;server.listen=(_options,ready)=>{if(interruptAt==='listen')receive({command:'stop'});ready()};server.close=()=>{};return server}},
   'node:child_process':{spawn:(_file,args)=>{const p=new EventEmitter();p.stdout=new EventEmitter();p.stderr=new EventEmitter();p.stdin={write:(_data,done)=>done?.()};p.kill=()=>{};
    if(args[0]==='list')queueMicrotask(()=>{if(interruptAt==='native')receive({command:'stop'});p.stdout.emit('data',JSON.stringify({adapter:mac,devices:[{address:phone}]}));p.emit('close',0)});else bridges.push(p);return p}},
-  './discovery':{Discovery:class{announce(){announcements++}summary(){return {}}destroy(){}}},'./protocol/cpStack':{CpStack},'./testBench':require('../build/engine/testBench'),'./bench/faultAdapter':{FaultAdapter:class{releaseOn(){}}},
+  './discovery':{Discovery:class{announce(){announcements++}summary(){return {}}destroy(){}}},'./protocol/cpStack':{CpStack},'./testBench':testBench,'./bench/faultAdapter':{FaultAdapter:class{releaseOn(){}}},'./core':coreModule,
   './protocol/identity':{loadOrCreateIdentity:()=>({pubRaw:Buffer.alloc(32),pkHex:'public-fixture',pairingId:'public-fixture'}),accessoryDeviceId:()=>mac},
   './auth':{LocalSigner:class{}},'./storage':{dataDir:'public-fixture'},
   './frameRateFallback':fallbackModule.exports,
