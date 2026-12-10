@@ -4,7 +4,7 @@ function receiverEvents(){
  const source=fs.readFileSync(require.resolve('../src/ui/app.js'),'utf8');
  const start=source.indexOf('winplay.on(message=>{'),end=source.indexOf('\n(async()=>{',start);
  const values={},nodes={};let receive;
- const context={lastReceiverStatus:'',running:false,config:undefined,window:{},navigator:{},logs:[],
+ const context={lastReceiverStatus:'',running:false,config:undefined,window:{},navigator:{},logs:[],LOG_LIMIT:1000,LOG_CAP:1200,SCENARIO_BENCH_LIMIT:1000,SCENARIO_BENCH_CAP:1200,BENCH_EVENT_LIMIT:200,BENCH_EVENT_CAP:240,pushBounded:(list,value)=>list.push(value),renderScheduler:{mark:()=>{}},uiDiagnostics:{scenarioEvents:0},BENCH_LIFECYCLE_EVENTS:new Set(['step.completed','step.failed','run.timeout','run.stopped']),applyScenarioBenchStatus:()=>{},
   winplay:{on:fn=>receive=fn},$:id=>nodes[id]??={classList:{toggle:(name,enabled)=>{nodes[id][name]=enabled}}},text:(id,value)=>values[id]=value,
   metadata:()=>{},diagnosticLine:message=>message.status,renderLogs:()=>{}};
  vm.runInNewContext(source.match(/^function state\(active\).*$/m)[0]+'\n'+source.slice(start,end),context);

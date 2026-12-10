@@ -3,7 +3,7 @@ const source=fs.readFileSync(require.resolve('../src/ui/app.js'),'utf8');
 function fixture(){
  const nodes=new Map();let receive;
  const node=id=>{if(!nodes.has(id))nodes.set(id,{disabled:false,hidden:false,textContent:'',classList:{toggle(){}}});return nodes.get(id)};
- const context={$:node,running:false,config:undefined,lastReceiverStatus:'',text:(id,value)=>node(id).textContent=value,window:{},navigator:{},metadata(){},winplay:{on:handler=>receive=handler}};
+ const context={$:node,running:false,config:undefined,lastReceiverStatus:'',text:(id,value)=>node(id).textContent=value,window:{},navigator:{},metadata(){},logs:[],LOG_LIMIT:1000,LOG_CAP:1200,SCENARIO_BENCH_LIMIT:1000,SCENARIO_BENCH_CAP:1200,BENCH_EVENT_LIMIT:200,BENCH_EVENT_CAP:240,pushBounded:(list,value)=>list.push(value),renderScheduler:{mark:()=>{}},uiDiagnostics:{scenarioEvents:0},BENCH_LIFECYCLE_EVENTS:new Set(['step.completed','step.failed','run.timeout','run.stopped']),applyScenarioBenchStatus:()=>{},winplay:{on:handler=>receive=handler}};
  const state=source.match(/^function state\(active\)\{[^\n]+\}/m);assert.ok(state);vm.runInNewContext(state[0],context);
  const start=source.indexOf('winplay.on(message=>{'),end=source.indexOf('\n});',start);assert.ok(start>=0&&end>start);vm.runInNewContext(source.slice(start,end+4),context);
  return {node,context,receive,metrics:width=>receive({type:'metrics',requested:60,attempt:60,receivedFps:60,decodedFps:0,decodedWidth:width,decodedHeight:width?720:0})};

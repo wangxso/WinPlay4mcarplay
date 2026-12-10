@@ -5,6 +5,11 @@ const logs=[],pendingSaves=new Set(),networkEdits=new Map();
 let networkInfo=null,networkBusy=false,benchLastResult='',benchVideoObservation=null,benchEvents=[],vehicleProfiles=[];
 let scenarioBenchScenario=null,scenarioBenchEvents=[],scenarioBenchStatus={},scenarioBenchLive=false,scenarioBenchControlApi=null;
 let platformInfo={receiverSupported:true,features:{}};
+const LOG_LIMIT=1000,LOG_CAP=1200,SCENARIO_BENCH_LIMIT=1000,SCENARIO_BENCH_CAP=1200,BENCH_EVENT_LIMIT=200,BENCH_EVENT_CAP=240;
+const BENCH_LIFECYCLE_EVENTS=new Set(['step.completed','step.failed','run.timeout','run.stopped']);
+const uiDiagnostics={scenarioEvents:0,scenarioRenders:0,scenarioStepsRebuilds:0,scenarioLastRenderMs:0,logRenders:0,logLastRenderMs:0,benchRenders:0,benchLastRenderMs:0,strictRenders:0,strictLastRenderMs:0};
+let currentPage='connection',strictConformanceSummary,strictConformanceReportPath='',renderScheduler=null,vehicleProfileRenderKey='';
+window.__winplayUiDiagnostics=uiDiagnostics;
 const t=source=>WinPlayI18n.translate(source,config?.language||'system',locale);
 function receiverPlatformSupported(){return platformInfo.receiverSupported!==false}
 function formatText(source,values={}){return t(source).replace(/\{(\w+)\}/g,(_,key)=>String(values[key]??''))}
@@ -180,7 +185,7 @@ async function audioDevices(request=false){
   }catch{toast('Windows未允许麦克风访问，请检查系统隐私设置')}
 }
 async function save(key,value){const request=call('save',{[key]:value});pendingSaves.add(request);let r;try{r=await request}finally{pendingSaves.delete(request)}if(!r.ok)return r;config[key]=value;if(key==='theme')theme(value==='dark'||value==='system'&&(await winplay.call('state')).dark);if(key==='language')applyLanguage();return r}
-function showPage(page){document.querySelectorAll('.nav').forEach(button=>button.classList.toggle('active',button.dataset.page===page));document.querySelectorAll('.page').forEach(node=>node.hidden=node.id!==page);$('receiver-footer').hidden=page==='about'||page==='donation'}
+function showPage(page){currentPage=page;document.querySelectorAll('.nav').forEach(button=>button.classList.toggle('active',button.dataset.page===page));document.querySelectorAll('.page').forEach(node=>node.hidden=node.id!==page);$('receiver-footer').hidden=page==='about'||page==='donation';if(renderScheduler)renderScheduler.flushVisible()}
 document.querySelectorAll('.nav').forEach(button=>button.addEventListener('click',()=>showPage(button.dataset.page)));
 function bindPeripherals(){
   const feedback=source=>text('peripheral-feedback',running?source:'接收未启动，操作不会送达iPhone');
@@ -235,7 +240,8 @@ function metadata(s,artChanged){
   if('mediaSession' in navigator){if(!navigator.mediaSession.metadata)navigator.mediaSession.metadata=new MediaMetadata();const meta=navigator.mediaSession.metadata;meta.title=s.title;meta.artist=s.artist;meta.album=s.album;if(artChanged)meta.artwork=artUrl?[{src:artUrl,type:s.artwork?.[0]===137?'image/png':'image/jpeg'}]:[];navigator.mediaSession.playbackState=s.playing?'playing':'paused';for(const [name,index] of [['play',1],['pause',2],['previoustrack',5],['nexttrack',4]])navigator.mediaSession.setActionHandler(name,()=>winplay.input({command:'media',index}));try{navigator.mediaSession.setActionHandler('seekto',s.canSeek&&s.durationMs?event=>winplay.input({command:'seek',ms:Math.round(event.seekTime*1000)}):null)}catch{}}
 }
 function position(ms){$('seek').value=Math.min(playing.durationMs||1,ms||0);$('progress').textContent=format(ms)+' / '+format(playing.durationMs);if(navigator.mediaSession&&playing.durationMs>0){try{navigator.mediaSession.setPositionState({duration:playing.durationMs/1000,position:Math.min(playing.durationMs/1000,Math.max(0,(ms||0)/1000)),playbackRate:1})}catch{}}}
-function renderLogs(){if(logs.length>1000)logs.splice(0,logs.length-1000);if(logs.length)literal('logs',logs.slice(-100).join('\n'));else text('logs','暂无日志');$('open-log').disabled=!logs.length}
+function pushBounded(list,value,limit,cap){list.push(value);if(list.length>cap)list.splice(0,list.length-limit);return value}
+function renderLogs(){const started=performance.now();uiDiagnostics.logRenders++;if(logs.length>LOG_CAP)logs.splice(0,logs.length-LOG_LIMIT);if(logs.length)literal('logs',logs.slice(-100).join('\n'));else text('logs','暂无日志');$('open-log').disabled=!logs.length;uiDiagnostics.logLastRenderMs=Math.round((performance.now()-started)*100)/100}
 function diagnosticLine(item){return new Date(item.time||Date.now()).toLocaleTimeString()+'  '+item.status+(item.detail?'\n'+item.detail:'')}
 function renderUpdates(){
   const value=updateState||{};$('automatic-updates').checked=value.automatic!==false;$('check-updates').disabled=!!value.checking;text('check-updates',value.checking?'正在检查更新…':'检查更新');
@@ -247,7 +253,8 @@ function renderUpdates(){
 function renderMediaFormat(){if(!mediaFormat)return;const o=mediaFormat;literal('actual-media-format',(o.codec==='pcm'?'PCM/16-bit':o.codec==='aac-lc'?'AAC-LC':o.codec.toUpperCase())+' · '+o.clockRate/1000+'kHz · '+formatText('{channels}声道',{channels:o.channels}))}
 function result(id,source,detail=''){text(id,source);const node=$(id);node._resultDetail=detail;if(detail)node.textContent+='\n'+resultDetail(detail);node.hidden=!source&&!detail}
 function renderStrictConformance(summary,reportPath=''){
-  if(!summary){text('strict-conformance-report','等待严格校验事件。');return}
+  const started=performance.now();uiDiagnostics.strictRenders++;
+  if(!summary){text('strict-conformance-report','等待严格校验事件。');uiDiagnostics.strictLastRenderMs=Math.round((performance.now()-started)*100)/100;return}
   const violations=summary.strictViolations||[];
   const observed=summary.observed||{},video=observed.videoConfigs?.at(-1),audioStreams=observed.audioStreams||[],area=observed.activeViewArea;
   const negotiated=[];
@@ -261,9 +268,11 @@ function renderStrictConformance(summary,reportPath=''){
   lines.splice(3,0,`Screen recovery first frame: ${recovery===undefined?'waiting':`${recovery} ms`} raw · ${decodedRecovery===undefined?'decoded waiting':`decoded ${decodedRecovery} ms`}`,`Screen image: ${recoveryImage?`${recoveryImage.nonBlack?'non-black':'black'} ${recoveryImage.nonBlackPixels}/${recoveryImage.sampledPixels} samples (${recoveryImage.source})`:'waiting'}`,`Negotiated: ${negotiated.join(' · ')||'waiting for stream setup'}`,`Audio clock drift: ${drift===undefined?'waiting':`${drift} ms`} · A/V offset ${summary.metrics?.maxAvSyncOffsetMs??'waiting'} ms`);
   if(reportPath)lines.push(`报告：${reportPath}`);
   literal('strict-conformance-report',lines.join('\n'));
+  uiDiagnostics.strictLastRenderMs=Math.round((performance.now()-started)*100)/100;
 }
 function renderBench(){
   if(!config||!$('bench-profile'))return;
+  const started=performance.now();uiDiagnostics.benchRenders++;
   const profile=config.testBenchProfile||'off';$('bench-profile').value=profile;
   renderVehicleProfile(profile);
   $('bench-carletter-options').hidden=profile!=='carletter-mrkkoo';$('bench-reset-mfi').hidden=profile!=='vw3161-mfi';$('bench-chery-geometry').hidden=profile!=='chery-149';$('bench-mbux-controls').hidden=profile!=='mbux-main-screen';
@@ -284,6 +293,7 @@ function renderBench(){
   if(profile==='wide-2560x1200')progress='接收端当前会在/info声明2560×1200。检查发送端请求尺寸、CarWith返回尺寸与WinPlay实际解码尺寸。';
   if(profile==='chery-149')progress="使用 mcarplay 共存调试包记录：宽屏布局请求 1920×720、实际源 SPS 与发出的 VideoConfig 1280×720；WinPlay 显示实际解码尺寸。在 1920×720 测试画布点左、中、右核对触控。";
   if(profile==='mbux-main-screen'){
+    const reversedBenchEvents=[...benchEvents].reverse();
     const stages=[
       ['mbux-change-modes-result','changeModes 200+bplist 校验通过',event=>event.ok===true],
       ['mbux-mode-screen-2','modesChanged(screen=2)',()=>true],
@@ -297,12 +307,13 @@ function renderBench(){
       ['mbux-video-config','新视频配置已到达',()=>true],
       ['mbux-video-first-frame','新视频首帧已到达',()=>true]
     ];
-    progress=stages.map(([code,label,passed])=>{const event=[...benchEvents].reverse().find(item=>item.code===code);return (event?(passed(event)?'✓ ':'✕ '):'○ ')+label}).join('\n');
-    $('bench-progress').classList.toggle('bench-warning',stages.some(([code,_label,passed])=>{const event=[...benchEvents].reverse().find(item=>item.code===code);return !!event&&!passed(event)}));
+    progress=stages.map(([code,label,passed])=>{const event=reversedBenchEvents.find(item=>item.code===code);return (event?(passed(event)?'✓ ':'✕ '):'○ ')+label}).join('\n');
+    $('bench-progress').classList.toggle('bench-warning',stages.some(([code,_label,passed])=>{const event=reversedBenchEvents.find(item=>item.code===code);return !!event&&!passed(event)}));
   }else $('bench-progress').classList.remove('bench-warning');
   text('bench-progress',progress);$('bench-last-event').hidden=!benchLastResult;$('bench-last-event').classList.toggle('bench-warning',benchEvents.at(-1)?.ok===false);if(benchLastResult)literal('bench-last-event',benchLastResult);
   text('bench-mbux-progress',benchEvents.length?benchEvents.slice(-8).map(event=>event.message||event.code).join('\n'):'等待连接与台架事件；首次画面正常后，点“模拟主页键 / 收回主屏”。');$('bench-mbux-progress').hidden=profile!=='mbux-main-screen';
   text('bench-chery-observed',benchVideoObservation?'\u5b9e\u9645\u6536\u5230\u7684 AirPlay \u89c6\u9891\uff1a{width}\u00d7{height}':'\u7b49\u5f85\u89e3\u7801\u89c6\u9891\uff1b\u6536\u5230\u540e\u663e\u793a\u5b9e\u9645 AirPlay \u5c3a\u5bf8\u3002',benchVideoObservation||{});
+  uiDiagnostics.benchLastRenderMs=Math.round((performance.now()-started)*100)/100;
 }
 function renderVehicleProfile(profileId){
   const profile=vehicleProfiles.find(item=>item.id===profileId)||vehicleProfiles.find(item=>item.id==='off');
@@ -314,8 +325,8 @@ function renderVehicleProfile(profileId){
   const evidenceLabel=profile.evidenceStatus==='synthetic-template'?'合成模板':profile.evidenceStatus==='captured'?'实车采集':'项目回归画像';
   literal('bench-profile-evidence',profile.reference?`${evidenceLabel} · ${profile.reference}`:evidenceLabel);
   text('bench-profile-notes',profile.notes||'');
-  const areas=$('bench-view-area');areas.replaceChildren();
-  for(const [index,area] of (main.viewAreas||[]).entries())areas.add(new Option(`ViewArea ${index+1} · ${main.width-area.left-area.right}×${main.height-area.top-area.bottom} (${area.left},${area.top})`,String(index)));
+  const areas=$('bench-view-area'),areasKey=profile.id+'|'+main.width+'x'+main.height+'|'+JSON.stringify(main.viewAreas||[]);
+  if(areasKey!==vehicleProfileRenderKey){vehicleProfileRenderKey=areasKey;areas.replaceChildren();for(const [index,area] of (main.viewAreas||[]).entries())areas.add(new Option(`ViewArea ${index+1} · ${main.width-area.left-area.right}×${main.height-area.top-area.bottom} (${area.left},${area.top})`,String(index)))}
   areas.disabled=!scenarioBenchLive||scenarioBenchStatus.state!=='running'||areas.options.length<2;
   $('bench-apply-view-area').disabled=areas.disabled;
   for(const id of ['bench-borrow-screen','bench-audio-nav','bench-audio-call','bench-audio-radio','bench-audio-return'])$(id).disabled=!scenarioBenchLive||scenarioBenchStatus.state!=='running';
@@ -328,29 +339,60 @@ async function loadVehicleProfiles(){
   if(!vehicleProfiles.some(profile=>profile.id===config?.testBenchProfile))config.testBenchProfile='off';
   renderBench();
 }
+function applyScenarioBenchStatus(statusValue){
+  if(!statusValue)return;
+  scenarioBenchStatus=statusValue;
+  if(Object.hasOwn(statusValue,'live'))scenarioBenchLive=statusValue.live===true;
+}
+let scenarioBenchStepsKey='';
+function renderScenarioBenchSteps(status){
+  const steps=scenarioBenchScenario?.steps||[];
+  const key=JSON.stringify([scenarioBenchScenario?.id||'',status.state||'',status.completedSteps||[],status.failedSteps||[],steps.map(step=>[step.id,step.manual===true,step.when||''])]);
+  if(key===scenarioBenchStepsKey)return;
+  scenarioBenchStepsKey=key;uiDiagnostics.scenarioStepsRebuilds=(uiDiagnostics.scenarioStepsRebuilds||0)+1;
+  const container=$('scenario-bench-steps');container.replaceChildren();
+  for(const step of steps){
+    const row=document.createElement('div');row.className='scenario-bench-step';const info=document.createElement('div');const name=document.createElement('strong');name.textContent=step.id;const detail=document.createElement('small');detail.textContent=step.manual?'手动触发':`等待阶段：${step.when}`;info.append(name,detail);row.append(info);
+    if(step.manual){const button=document.createElement('button');const done=(status.completedSteps||[]).includes(step.id)||(status.failedSteps||[]).includes(step.id);button.textContent=done?'已触发':'触发';button.disabled=status.state!=='running'||done;button.onclick=async()=>{const reply=await call('bench-trigger-step',{stepId:step.id});if(reply.ok)renderScenarioBench(reply.status)};row.append(button)}container.append(row);
+  }
+}
 function renderScenarioBench(statusValue){
   const node=$('scenario-bench-id');if(!node)return;
+  const started=performance.now();uiDiagnostics.scenarioRenders++;
+  applyScenarioBenchStatus(statusValue);
+  const status=scenarioBenchStatus;
   text('scenario-bench-id',scenarioBenchScenario?.id||'尚未加载场景');
-  if(statusValue){scenarioBenchStatus=statusValue;if(Object.hasOwn(statusValue,'live'))scenarioBenchLive=statusValue.live===true}const status=scenarioBenchStatus;$('scenario-bench-status').textContent=status.state||'空闲';
+  $('scenario-bench-status').textContent=status.state||'空闲';
   $('scenario-bench-complete').disabled=status.state!=='running';$('scenario-bench-stop').disabled=status.state!=='running';$('scenario-bench-evidence').disabled=!status.runId;
   $('scenario-bench-replay').disabled=!scenarioBenchScenario?.hasReplay||status.state==='running';$('scenario-bench-live').disabled=!scenarioBenchScenario||status.state==='running';
   $('scenario-bench-network-cancelled').disabled=status.state!=='running';
   for(const id of ['bench-borrow-screen','bench-apply-view-area','bench-audio-nav','bench-audio-call','bench-audio-radio','bench-audio-return','bench-apply-network','bench-drop-packets','bench-jitter','bench-rst'])$(id).disabled=!scenarioBenchLive||status.state!=='running';
   if(scenarioBenchControlApi)literal('scenario-bench-api',`${scenarioBenchControlApi.url}\nBearer ${scenarioBenchControlApi.token}`);else text('scenario-bench-api','启动实时场景后显示本机 API 地址和访问令牌。');
-  const steps=$('scenario-bench-steps');steps.replaceChildren();
-  for(const step of scenarioBenchScenario?.steps||[]){
-    const row=document.createElement('div');row.className='scenario-bench-step';const info=document.createElement('div');const name=document.createElement('strong');name.textContent=step.id;const detail=document.createElement('small');detail.textContent=step.manual?'手动触发':`等待阶段：${step.when}`;info.append(name,detail);row.append(info);
-    if(step.manual){const button=document.createElement('button');const done=(status.completedSteps||[]).includes(step.id)||(status.failedSteps||[]).includes(step.id);button.textContent=done?'已触发':'触发';button.disabled=status.state!=='running'||done;button.onclick=async()=>{const reply=await call('bench-trigger-step',{stepId:step.id});if(reply.ok)renderScenarioBench(reply.status)};row.append(button)}steps.append(row);
-  }
-  const trace=$('scenario-bench-trace');trace.textContent=scenarioBenchEvents.slice(-80).map(event=>`${String(event.sequence??'').padStart(4,'0')}  +${event.atMs??0}ms  gen=${event.generation??0}  ${event.name}${event.result?` [${event.result}]`:''}`).join('\n');trace.scrollTop=trace.scrollHeight;
+  renderScenarioBenchSteps(status);
+  const trace=$('scenario-bench-trace'),lines=scenarioBenchEvents.slice(-80).map(event=>`${String(event.sequence??'').padStart(4,'0')}  +${event.atMs??0}ms  gen=${event.generation??0}  ${event.name}${event.result?` [${event.result}]`:''}`).join('\n');
+  if(trace.textContent!==lines)trace.textContent=lines;
+  trace.scrollTop=trace.scrollHeight;
+  uiDiagnostics.scenarioLastRenderMs=Math.round((performance.now()-started)*100)/100;
 }
 async function loadScenarioChoices(){const reply=await call('bench-list-scenarios');if(!reply.ok)return;const select=$('scenario-bench-select');select.replaceChildren(new Option('选择场景',''));for(const item of reply.scenarios||[])select.add(new Option(item.label,item.id))}
-async function runBenchControl(action){const reply=await call('bench-control',action);if(reply.ok){text('bench-control-feedback',reply.message||'控制命令已发送');if(reply.event)scenarioBenchEvents.push(reply.event);const state=await call('bench-status');if(state.ok){scenarioBenchScenario=state.scenario;renderScenarioBench(state.status)}}else text('bench-control-feedback',reply.error||'控制命令失败')}
-async function loadScenario(op,arg){const reply=await call(op,arg);if(reply.ok){scenarioBenchScenario=reply.scenario;scenarioBenchEvents=[];renderScenarioBench({state:'idle'});await loadScenarioChoices();$('scenario-bench-select').value=reply.scenario.id}}
+async function runBenchControl(action){const reply=await call('bench-control',action);if(reply.ok){text('bench-control-feedback',reply.message||'控制命令已发送');if(reply.event)pushBounded(scenarioBenchEvents,reply.event,SCENARIO_BENCH_LIMIT,SCENARIO_BENCH_CAP);const state=await call('bench-status');if(state.ok){scenarioBenchScenario=state.scenario;renderScenarioBench(state.status)}}else text('bench-control-feedback',reply.error||'控制命令失败')}
+async function loadScenario(op,arg){const reply=await call(op,arg);if(reply.ok){scenarioBenchScenario=reply.scenario;scenarioBenchEvents=[];scenarioBenchStepsKey='';renderScenarioBench({state:'idle'});await loadScenarioChoices();$('scenario-bench-select').value=reply.scenario.id}}
 async function configureBench(){
   const reply=await call('configure-test-bench',{profile:$('bench-profile').value,crashIapLink:$('bench-crash-iaplink').checked,crashTunnel130:$('bench-crash-tunnel').checked,strictMbux:$('bench-mbux-strict').checked});
   if(reply.ok){if(config.testBenchProfile!==reply.settings.testBenchProfile){benchVideoObservation=null;benchEvents=[];benchLastResult=''}config={...config,...reply.settings};renderBench()}
 }
+renderScheduler=WinPlayRenderScheduler.create({
+  intervalMs:200,
+  isVisible:kind=>kind==='logs'?currentPage==='about':currentPage==='peripheral',
+  tasks:{
+    logs:renderLogs,
+    bench:renderBench,
+    scenario:()=>renderScenarioBench(),
+    strict:()=>renderStrictConformance(strictConformanceSummary,strictConformanceReportPath)
+  }
+});
+uiDiagnostics.scheduler=renderScheduler.stats;
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&renderScheduler)renderScheduler.flushVisible()});
 winplay.on(message=>{
   if(message.type==='wired')renderWired(message.wired);
   if(message.type==='display-capabilities'&&config){++displayRequest;applyDisplayCapabilities(message)}
@@ -365,12 +407,12 @@ winplay.on(message=>{
   if(message.type==='lan-guide'){text('lan-guide','电脑正在使用以太网。请在iPhone上打开“设置→Wi-Fi”，手动加入“{ssid}”，输入该Wi-Fi的密码。若已连接，请保持连接并等待CarPlay画面，无需反复点击启动接收。',{ssid:message.ssid});$('lan-guide').hidden=false}
   if(message.type==='starting'||message.type==='started'){lastReceiverStatus='';state(true)}
   if(message.type==='requested-fps'){$('fps-fallback').hidden=message.attempt>=message.requested;text('fps-fallback','当前已从{requested}fps回退至{attempt}fps',{requested:message.requested,attempt:message.attempt})}
-  if(message.type==='status'||message.type==='diagnostic'){if(message.type==='status'){lastReceiverStatus=message.status+' '+(message.detail||'');text('status',message.status);text('status-detail',message.detail||'')}logs.push(diagnosticLine(message));renderLogs()}
-  if(message.type==='bench-event'){benchLastResult=message.message||'台架事件已记录';if(message.profile==='mbux-main-screen')benchEvents.push({...message.event,message:message.message});renderBench()}
-  if(message.type==='scenario-bench-event'){scenarioBenchEvents.push(message.event);if(scenarioBenchEvents.length>1000)scenarioBenchEvents.splice(0,scenarioBenchEvents.length-1000);renderScenarioBench();if(['step.completed','step.failed','run.timeout','run.stopped'].includes(message.event?.name))call('bench-status').then(reply=>{if(reply.ok){scenarioBenchScenario=reply.scenario;renderScenarioBench(reply.status)}})}
-  if(message.type==='scenario-bench-error'){toast(message.error||'实时台架接收端启动失败');call('bench-status').then(reply=>{if(reply.ok){scenarioBenchScenario=reply.scenario;renderScenarioBench(reply.status)}})}
-  if(message.type==='strict-conformance-event')renderStrictConformance(message.summary);
-  if(message.type==='strict-report'){renderStrictConformance(message.report,message.path);toast(message.report?.passed?'Strict Conformance 通过':'Strict Conformance 发现违规')}
+  if(message.type==='status'||message.type==='diagnostic'){if(message.type==='status'){lastReceiverStatus=message.status+' '+(message.detail||'');text('status',message.status);text('status-detail',message.detail||'')}pushBounded(logs,diagnosticLine(message),LOG_LIMIT,LOG_CAP);renderScheduler.mark('logs')}
+  if(message.type==='bench-event'){benchLastResult=message.message||'台架事件已记录';if(message.profile==='mbux-main-screen')pushBounded(benchEvents,{...message.event,message:message.message},BENCH_EVENT_LIMIT,BENCH_EVENT_CAP);renderScheduler.mark('bench')}
+  if(message.type==='scenario-bench-event'){uiDiagnostics.scenarioEvents++;pushBounded(scenarioBenchEvents,message.event,SCENARIO_BENCH_LIMIT,SCENARIO_BENCH_CAP);renderScheduler.mark('scenario');if(BENCH_LIFECYCLE_EVENTS.has(message.event?.name))call('bench-status').then(reply=>{if(reply.ok){scenarioBenchScenario=reply.scenario;applyScenarioBenchStatus(reply.status);renderScheduler.mark('scenario',true)}})}
+  if(message.type==='scenario-bench-error'){toast(message.error||'实时台架接收端启动失败');call('bench-status').then(reply=>{if(reply.ok){scenarioBenchScenario=reply.scenario;applyScenarioBenchStatus(reply.status);renderScheduler.mark('scenario',true)}})}
+  if(message.type==='strict-conformance-event'){strictConformanceSummary=message.summary;strictConformanceReportPath='';renderScheduler.mark('strict')}
+  if(message.type==='strict-report'){strictConformanceSummary=message.report;strictConformanceReportPath=message.path||'';renderScheduler.mark('strict',true);toast(message.report?.passed?'Strict Conformance 通过':'Strict Conformance 发现违规')}
   if(message.type==='connected'){$('lan-guide').hidden=true;lastReceiverStatus='正在接收CarPlay视频';text('status',lastReceiverStatus);text('status-detail','');text('side-status','已收到视频')}
   if(message.type==='stopped'){
     $('lan-guide').hidden=true;
