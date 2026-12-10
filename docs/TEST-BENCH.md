@@ -1,47 +1,46 @@
-# WinPlay compatibility test bench
+# WinPlay compatibility profiles
 
-WinPlay provides L2 software receiver cases for the Android mcarplay sender. These profiles follow mcarplay [issue #164](https://github.com/wangxso/mcarplay/issues/164) and its linked reports. They reproduce selected protocol behavior and do not establish real vehicle compatibility.
+WinPlay 的兼容性回归现在由 `vehicle-profiles/*.json`、`scenarios/*.json` 和纯 Node `winplay-bench` 驱动。旧 Electron “Compatibility bench” 页面已移除；Profile 选择、起停、故障注入与证据落盘全部通过声明式 Run Spec 和 CLI 完成。
 
-## Profiles
+## 内置回归
 
-| Profile | Upstream reference | Behavior under test |
+| Profile | 参考 | 行为 |
 | --- | --- | --- |
-| CarLetter / MRKOO | [Issue #223](https://github.com/wangxso/mcarplay/issues/223) | Advertises Interface TSL_9859, CarPlay, CarLetter, AirPlay 475.8.2, a 1200x1672 display, and no head-unit audio output. Each enabled post-RECORD probe (iAPSendMessage or DataStream type 130) schedules a receiver shutdown 650 ms after RECORD. The triggers can be tested separately. |
-| Volkswagen VW3161 MFi | [Issue #230](https://github.com/wangxso/mcarplay/issues/230) | Advertises Volkswagen / VW3161. On the first round, it withholds iAP2 acknowledgements after a 32-byte 0xaa02 challenge. Progress is stored locally. Later starts require a 20-byte challenge. An initial 20-byte challenge is also accepted, so a fixed sender can be checked without first forcing the failure. |
-| Wide display geometry | [Issue #127](https://github.com/wangxso/mcarplay/issues/127) and [PR #129](https://github.com/wangxso/mcarplay/pull/129) | Reports a 2560x1200 main display to the sender while WinPlay renders into the selected Windows display. Compare requested, returned, and decoded dimensions. |
-| Chery Tiggo | [mcarplay issue #149](https://github.com/wangxso/mcarplay/issues/149) | Keeps three geometries separate: CarWith source canvas 1920x720, /info and AirPlay output 1280x720@30 with physical size 243x91 mm, and a local 1920x720 receiver test canvas that stretches the decoded frame. /info uses CHERY / Tiggo / 320.17.7, omits main viewAreas, and keeps the single display UUID and WinPlay HID descriptors. SETUP omits viewAreas while retaining iAPChannel. |
+| CarLetter / MRKOO | mcarplay #223 | CarLetter 身份、1200×1672 竖屏、无车机音频输出；`behavior.rebootAfterRecordMs=650` 与可选 iAPLink/type-130 故障。 |
+| Volkswagen ID / VW3161 | mcarplay #230 | VW3161 身份；`behavior.mfiMode=silence-32`，首轮 32 字节挑战静默，后续接受 20 字节挑战。 |
+| Wide 2560×1200 | mcarplay #127 / PR #129 | 超宽屏 Profile 形状与 HID/ViewArea 检查。 |
+| Chery Tiggo | mcarplay #149 | `sourceCanvas=1920×720`、`airplayVideo=1280×720@30`、`receiverCanvas=1920×720(stretch)`；`omitMainViewArea` / `omitSetupViewAreas` 由 JSON 声明。 |
+| Mercedes MBUX | 主屏让出/requestUI 回归 | `/info` MB_E-P-4 身份；`mainScreenHandoff`、`suspendVideoRecovery`、桌面驻留与 requestUI 恢复时限均由 JSON 声明。 |
 
-The default profile is ordinary WinPlay. Profiles apply only to wireless receiver sessions and only after selection.
+其余 Toyota/BMW 合成模板和输入/音频能力 Profile 共 15 个，使用 `npm run bench:fixtures` 验证。
 
-## Windows audio isolation
+## 离线验证
 
-The settings window no longer hosts the audio decoder or its 10 ms pump. Windows audio events are routed to a hidden dedicated Electron renderer (`src/ui/audio.html`) with `backgroundThrottling: false` and autoplay enabled. High-rate `audio`, `audio-active`, `audio-volume`, `mic-*` and `audio-close` messages go only to that renderer; the main settings window receives only `audio-config` for media-format display and `stopped` for lifecycle state.
+```sh
+npm run build:engine
+node scripts/winplay-vehicle-bench.cjs --headless --suite --strict
+```
 
-This isolates the WebCodecs jitter buffer from the compatibility-bench page and other settings-window work. If the dedicated audio renderer exits unexpectedly, WinPlay stops the active receiver; the next start recreates the audio host.
+该套件验证：
 
-## Run a case
+- `/info` 显示、HID、音频格式和车辆身份与 Profile 一致
+- HID descriptor/report、ViewArea/触控映射、旋钮与按键
+- H.264 avcC/SPS/IDR/B 帧、音频 PCM/AAC 帧规则
+- Strict Conformance 事件时序、恢复首帧、音频时钟与 resource 停止规则
 
-1. Pair the test phone with Windows and configure the wireless network as for a normal WinPlay session.
-2. Open Compatibility bench, choose a profile, and click Start receiver or Apply and reconnect.
-3. Connect mcarplay to WinPlay. For VW3161, leave WinPlay running through the silent round, then start the receiver again before the next connection. The bench retains challenge progress in local settings.
-4. Export WinPlay diagnostics from About > Logs. The report contains profile events and protocol timing without challenge bytes or network identifiers.
+无真机时使用 `tests/fixtures/fake-bench-engine.cjs` 与 `tests/fixtures/fake-wired-bench-engine.cjs` 验证无线/有线 Control、SSE、Hook 和证据契约。
 
-## Automated workflow
+## Live 运行
 
-- `npm run test:bench` runs the offline Chery protocol, display geometry, touch mapping, launch-option, and session-report regressions.
-- `npm run bench:chery` rebuilds the engine, selects `chery-149` even if another profile was saved, and starts or restarts the receiver. It can also activate the already-running source build.
-- `npm run bench:chery:check` checks the latest WinPlay attempt for the Chery profile, 1280x720@30 declaration, omitted viewAreas, receiver listener, and selected paired phone. Add `-- --require-video` after an iPhone run to require MFi authentication, a CarPlay session, a VideoConfig event, and a decoded frame. A `receiver-passed` result covers WinPlay's side only. Add `-- --json` to emit machine-readable output or `-- --diagnostics <path>` to check an exported report.
+无线和有线都使用：
 
-The offline suite needs no phone. A full run still needs a paired iPhone and the mcarplay debug build. The sender's 1920x720 CarWith request and source SPS are recorded by mcarplay, so they are not inferred from WinPlay's receiver log; compare those sender events with the checked WinPlay VideoConfig and decoded-frame records. The geometry test covers left, center, and right coordinate mapping without sending synthetic input to a connected phone.
+```sh
+node scripts/winplay-bench.cjs preflight --config run.json
+node scripts/winplay-bench.cjs run --config run.json --observer --control-file control.json
+```
 
-## Chery #149 two-round check
+`transport.type` 选择 `wireless-hotspot`、`wireless-lan` 或 `wired-usb`。有线预检会检查 Apple USB 设备、NCM 适配器和 link-local 控制/媒体端点。运行产物位于 `<outputDir>/<runId>/`，证据 tier 分别为 `L2.5-live-wireless` 和 `L2.5-live-wired`。
 
-1. Use the same phone and choose Automatic resolution and 100% scaling in mcarplay. With the ordinary WinPlay profile, connect once and confirm the sender requests 1280x720 from CarWith.
-2. Select Chery Tiggo (#149), restart the receiver, and connect again. In the mcarplay debug logs, check for a 1920x720 wide-layout request, the actual source SPS size, and the outgoing VideoConfig. The expected VideoConfig is 1280x720. If the SPS is another size (for example 1280x480), record it separately and use the final VideoConfig as the transmitted size.
-3. WinPlay shows the actual decoded AirPlay dimensions in the profile panel and stretches that decoded frame over the 1920x720 local canvas. Check that the right-side controls are complete and circles look round, then click the left, center, and right positions. Touch coordinates are measured over the full local canvas.
+## 证据边界
 
-The sender request, source SPS, and VideoConfig come from mcarplay logs. WinPlay can report its received decoded dimensions and render/touch behavior; the vehicle's final display rectangle still requires an in-car check.
-
-## Evidence boundary
-
-This is an L2 protocol simulation. It cannot reproduce physical Bluetooth/RFCOMM controller behavior, a receiver's actual reboot firmware, vehicle audio routing, or a vehicle display pipeline. The CarLetter profile treats a post-RECORD iAPSendMessage as the reported MIB3 probe and does not validate its application payload. Record the phone build, profile, candidate commit, video/audio/touch result, and exported diagnostics when reporting a run upstream. A bench pass must not be described as L3 vehicle validation.
+这些是 L2/L2.5 软件接收端回归。物理蓝牙 RFCOMM、射频、USB 驱动、车机音频路由、显示管线与真实车辆 UI 仍需 L3 实车验证。自动化通过不能替代物理链路验收。

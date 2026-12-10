@@ -7,6 +7,7 @@ const {preflight} = require('./preflight.cjs');
 const {createBenchRun, BenchRunError} = require('./runner.cjs');
 const {writeBenchControlFile} = require('../bench-control-file.cjs');
 const {runHookSet} = require('./hooks.cjs');
+const {evidenceTier, transportSummary} = require('./transport.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
 
@@ -16,10 +17,13 @@ function usage() {
     '  winplay-bench preflight --config <run.json>',
     '  winplay-bench run --config <run.json> [--observer] [--control-file <path>] [--output-dir <dir>] [--run-id <id>]',
     '  winplay-bench daemon --listen 127.0.0.1:<port> (--token-env <ENV> | --token-file <path>) [--max-concurrent-runs <n>]',
+    '  winplay-bench mock-suite --suite <suite.json> [--output-dir <dir>]',
+    '  winplay-bench coverage --runs-dir <dir> --out <dir>',
     '  winplay-bench replay --scenario <scenario.json> [--output <directory>] [--mcarplay-sha <sha>]',
     '  winplay-bench --scenario <scenario.json> [--output <directory>]   (legacy replay alias)',
     '',
-    'Phase 4 daemon options: --output-dir, --max-queued-runs, --retention-max-completed, --retention-ms,',
+    'Phase 2 supports wireless-hotspot, wireless-lan and wired-usb; Phase 3 adds decode-sample, mock suites and coverage; Phase 4 adds daemon.',
+    'Daemon options: --output-dir, --max-queued-runs, --retention-max-completed, --retention-ms,',
     '  --cleanup-run-dirs, --shutdown-grace-ms, --watchdog-grace-ms, --queue-timeout-ms.'
   ].join('\n');
 }
@@ -27,7 +31,7 @@ function usage() {
 function parseArgs(argv) {
   const args = [...argv];
   const result = {command: null, options: {}};
-  if (args[0] && !args[0].startsWith('-') && ['preflight', 'run', 'daemon', 'replay'].includes(args[0])) result.command = args.shift();
+  if (args[0] && !args[0].startsWith('-') && ['preflight', 'run', 'daemon', 'replay', 'mock-suite', 'coverage'].includes(args[0])) result.command = args.shift();
   else if (args.includes('--list')) result.command = 'list';
   else if (args.includes('--scenario') || args.includes('--help') || args.includes('-h')) result.command = 'replay';
   const readValue = name => {
@@ -66,14 +70,19 @@ function parseArgs(argv) {
   result.options.shutdownGraceMs = readValue('--shutdown-grace-ms');
   result.options.watchdogGraceMs = readValue('--watchdog-grace-ms');
   result.options.queueTimeoutMs = readValue('--queue-timeout-ms');
+  result.options.suite = readValue('--suite');
+  result.options.runsDir = readValue('--runs-dir');
+  result.options.outDir = readValue('--out');
   if (flag(['--observer'])) result.options.observer = true;
   if (flag(['--no-observer'])) result.options.observer = false;
   if (flag(['--cleanup-run-dirs'])) result.options.cleanupRunDirs = true;
   if (args.length) throw Object.assign(new Error(`Unknown argument: ${args[0]}`), {usage: true});
-  if (result.command === 'preflight' && !result.options.config) throw Object.assign(new Error('preflight requires --config'), {usage: true});
-  if (result.command === 'run' && !result.options.config) throw Object.assign(new Error('run requires --config'), {usage: true});
+  if (result.command === 'preflight' && !result.options.config && !result.options.help) throw Object.assign(new Error('preflight requires --config'), {usage: true});
+  if (result.command === 'run' && !result.options.config && !result.options.help) throw Object.assign(new Error('run requires --config'), {usage: true});
   if (result.command === 'daemon' && !result.options.help && !!result.options.tokenEnv === !!result.options.tokenFile) throw Object.assign(new Error('daemon requires exactly one of --token-env or --token-file'), {usage: true});
   if (result.command === 'replay' && !result.options.scenario && !result.options.help) throw Object.assign(new Error('replay requires --scenario'), {usage: true});
+  if (result.command === 'mock-suite' && !result.options.suite && !result.options.help) throw Object.assign(new Error('mock-suite requires --suite'), {usage: true});
+  if (result.command === 'coverage' && (!result.options.runsDir || !result.options.outDir) && !result.options.help) throw Object.assign(new Error('coverage requires --runs-dir and --out'), {usage: true});
   return result;
 }
 
@@ -84,17 +93,6 @@ function loadConfigWithOverrides(file, overrides = {}) {
   if (overrides.runId) value.runId = overrides.runId;
   if (typeof overrides.observer === 'boolean') value.observer = overrides.observer;
   return validateConfig(value, {sourcePath: target, root: ROOT});
-}
-
-function transportSummary(value) {
-  if (!value) return null;
-  return {
-    networkInterface: value.networkInterface,
-    targetBluetooth: value.targetBluetooth,
-    adapter: value.adapter || null,
-    ssidPresent: !!value.ssid,
-    passwordResolved: !!value.password
-  };
 }
 
 function writeFailureControlFile(file, config, error) {
@@ -154,14 +152,14 @@ async function writePreflightFailureEvidence(config, error, controlFile) {
     result.hookError = hookError.message;
   }
   result.hooks = hooks.map(record => ({hook: record.hook, type: record.type, ok: record.ok, durationMs: record.durationMs}));
-  const evidenceTier = ['wireless-hotspot', 'wireless-lan'].includes(config.transport.type) ? 'L2.5-live-wireless' : 'L2-mock';
+  const tier = evidenceTier(config.transport.type);
   const manifest = {
     schema: 'winplay-bench-evidence/v1',
     runId: config.runId,
     profileId: config.profile,
     transport: config.transport.type,
     mediaMode: config.mediaMode,
-    evidenceTier,
+    evidenceTier: tier,
     configSha256: configSha256(config),
     createdAt: new Date().toISOString(),
     preflight: {ok: false, checks},
@@ -411,6 +409,8 @@ async function main(argv = process.argv.slice(2), io = {}) {
     if (parsed.command === 'preflight') return await preflightCommand(parsed.options, output);
     if (parsed.command === 'run') return await runCommand(parsed.options, output);
     if (parsed.command === 'daemon') return await daemonCommand(parsed.options, output);
+    if (parsed.command === 'mock-suite') return await require('./mock-suite.cjs').mockSuiteCommand(parsed.options, output);
+    if (parsed.command === 'coverage') return await require('./coverage.cjs').coverageCommand(parsed.options, output);
     return await replayCommand(parsed.options, output);
   } catch (error) {
     stderr.write(`Bench command failed: ${error instanceof Error ? error.message : String(error)}\n`);

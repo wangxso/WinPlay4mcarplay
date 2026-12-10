@@ -168,8 +168,14 @@ function startControlServer({
         },
         close() {
           eventHub.close();
-          server.closeAllConnections?.();
-          return new Promise(done => server.close(() => done()));
+          return new Promise(done => {
+            const force = setTimeout(() => server.closeAllConnections?.(), 100);
+            force.unref?.();
+            server.close(() => {
+              clearTimeout(force);
+              done();
+            });
+          });
         }
       });
     });

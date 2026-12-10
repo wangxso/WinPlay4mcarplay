@@ -21,13 +21,19 @@ The CLI exits `0` when all assertions pass and `1` when an assertion fails or ex
 
 Use `scenarios/schema/winplay-bench-v1.schema.json` as the editor schema. Runtime validation is authoritative and rejects password, private key, certificate and pairing-secret fields. Network profiles use `credentialRef`; evidence hashes SSIDs, addresses, identity and binding values. Raw payloads are not written to evidence.
 
-`replay` describes observed input events for deterministic local verification. A scenario without `replay` is intended for event-driven UI/manual execution. The same `ScenarioRunner` and `BenchController` serve both modes. `current`, `next`, or numeric generation selectors scope event matches and injected faults. `eventOrder` supports `generation: "any"` for cross-generation races.
+`replay` describes observed input events for deterministic local verification. A scenario without `replay` is intended for event-driven live execution through the Control API or an external orchestration hook. The same `ScenarioRunner` and `BenchController` serve both modes. `current`, `next`, or numeric generation selectors scope event matches and injected faults. `eventOrder` supports `generation: "any"` for cross-generation races.
 
 In a live `201-r4b-03` run, cancel the iPhone's network-join prompt while keeping its RFCOMM link alive, then click **Mark iPhone network join canceled**. This records `network.cancelled` and arms the one-time late-`0x4301` replay rule for the current generation.
 
-For unattended Windows execution, launch WinPlay with `--winplay-bench-scenario <scenario.json>`, a unique `--winplay-bench-control-file <control.json>`, and its matching `--winplay-bench-run-id <runId>`. The scenario starts without UI clicks, and the endpoint file exposes `{ready, runId, port, token, url, statusUrl, scenarioSha256, expiresAt}` only after the live scenario is ready to accept actions. See [`VEHICLE-REGRESSION.md`](VEHICLE-REGRESSION.md#live-strict-mode-and-control-api) for the endpoint file contract, error codes, ACL, and failure retention.
+For unattended Windows execution, put the scenario path in a `winplay-bench-run/v1` Run Spec and launch the pure Node CLI:
 
-Drive the endpoint from a terminal with `npm run bench:live -- --control-file <control.json> --run-id <runId> --actions <actions.json>`. The CLI waits for `ready`, sends each action, optionally soaks, and writes a token-free summary JSON.
+```powershell
+node scripts/winplay-bench.cjs run --config run.json --control-file control.json
+```
+
+The endpoint file exposes `{ready, runId, controlToken, readToken, statusUrl, eventsUrl, profileId, scenarioId, transport, runDir, expiresAt}` only after the loopback Control API is started; `ready:true` follows the receiver `started` event. See [`HEADLESS-BENCH-PHASE1.md`](HEADLESS-BENCH-PHASE1.md) for the current Control/SSE contract.
+
+Drive the endpoint from a terminal with `npm run bench:live -- --control-file <control.json> --run-id <runId> --actions <actions.json>`, or use the Control API directly. The legacy live CLI waits for `ready`, sends actions, optionally soaks, and writes a token-free summary JSON.
 
 ## Current example scenarios
 

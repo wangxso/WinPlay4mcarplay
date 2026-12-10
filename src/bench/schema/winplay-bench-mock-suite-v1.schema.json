@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/wangxso/WinPlay4mcarplay/blob/main/src/bench/schema/winplay-bench-mock-suite-v1.schema.json",
+  "title": "WinPlay Bench Mock Suite v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "profiles"],
+  "properties": {
+    "schema": {"const": "winplay-bench-mock-suite/v1"},
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+    "label": {"type": "string", "maxLength": 256},
+    "profiles": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "maxLength": 128}
+    },
+    "strict": {"type": "boolean", "default": true},
+    "mediaMode": {"enum": ["protocol-only", "decode-sample"], "default": "protocol-only"},
+    "faultActions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"enum": ["delay", "jitter", "drop", "hold", "repeat", "close", "suppressAck", "replaceIdentity", "rotateNetwork", "resetReceiver"]}
+    },
+    "includeStrictMatrix": {"type": "boolean", "default": true},
+    "includeSocketMutations": {"type": "boolean", "default": true},
+    "includeEventOrderingMutation": {"type": "boolean", "default": true},
+    "timeoutMs": {"type": "integer", "minimum": 500, "maximum": 30000, "default": 5000},
+    "outputDir": {"type": "string", "maxLength": 2048},
+    "metadata": {"type": "object"}
+  }
+}

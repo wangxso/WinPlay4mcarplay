@@ -5,7 +5,7 @@
  * ChaCha20-Poly1305 AEAD. Node's KeyObjects wrap raw keys in DER, so this also
  * provides raw<->KeyObject helpers since the wire uses bare 32-byte keys.
  *
- * The Windows port runs in bundled Node.js with OpenSSL, separate from Electron's
+ * The Windows port runs in Node.js with OpenSSL, independent of any desktop runtime.
  * BoringSSL runtime, so ChaCha20-Poly1305 uses node:crypto directly.
  */
 

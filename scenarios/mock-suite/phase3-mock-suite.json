@@ -1,0 +1,24 @@
+{
+  "schema": "winplay-bench-mock-suite/v1",
+  "id": "phase3-vehicle-matrix",
+  "label": "Phase 3 L2 loopback vehicle, fault and Strict matrix",
+  "profiles": ["*"],
+  "strict": true,
+  "mediaMode": "protocol-only",
+  "faultActions": [
+    "delay",
+    "jitter",
+    "drop",
+    "hold",
+    "repeat",
+    "close",
+    "suppressAck",
+    "replaceIdentity",
+    "rotateNetwork",
+    "resetReceiver"
+  ],
+  "includeStrictMatrix": true,
+  "includeSocketMutations": true,
+  "includeEventOrderingMutation": true,
+  "timeoutMs": 5000
+}
