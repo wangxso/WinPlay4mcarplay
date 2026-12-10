@@ -3,12 +3,13 @@
 - **状态**：已实现，等待 Windows 台架验收
 - **目标**：在完全不启动 Electron 的前提下，用纯 Node.js 完成一次无线 Live 会话、Hook 回调、只读观测与统一证据落盘
 - **上游设计**：[BENCH-ARCHITECTURE.md](./BENCH-ARCHITECTURE.md)
+- **Phase 4 Daemon**：[HEADLESS-BENCH-DAEMON.md](./HEADLESS-BENCH-DAEMON.md)
 
 ## 1. 已交付内容
 
 | 层 | 实现 |
 | --- | --- |
-| CLI | `scripts/winplay-bench.cjs`：`preflight` / `run` / `replay`，保留旧 `--scenario` 回放入口 |
+| CLI | `scripts/winplay-bench.cjs`：`preflight` / `run` / `daemon` / `replay`，保留旧 `--scenario` 回放入口 |
 | 声明式配置 | `winplay-bench-run/v1`，Schema 位于 `scenarios/schema/winplay-bench-run-v1.schema.json` |
 | 隔离状态 | `state.mode=ephemeral` 默认使用独立临时目录；`persistent` 可显式指定目录或从前置 Run 复制 |
 | 协议引擎 | 纯 Node `build/engine/run.js`，通过 IPC 启动；不需要 Electron 主进程、页面或声卡 |
@@ -116,5 +117,5 @@ macOS 无法验证 Windows 蓝牙/WLAN/USB 物理链路；`tests/bench-runner.te
 
 ## 8. Phase 1 边界
 
-- 只支持 `wireless-hotspot` 与 `wireless-lan`；有线 USB、`decode-sample`、`capture`、`mock-suite`、`daemon` 与四维覆盖率属于后续 Phase。
+- 单轮 Runner 只支持 `wireless-hotspot` 与 `wireless-lan`；有线 USB、`decode-sample`、`capture`、`mock-suite` 与四维覆盖率属于后续 Phase。Phase 4 `daemon` 已在本文件之外单独实现，契约见 [HEADLESS-BENCH-DAEMON.md](./HEADLESS-BENCH-DAEMON.md)。
 - 场景运行器仍复用现有 `ScenarioRunner` / `StrictConformanceMonitor`；`BenchReceiverCore` 抽取与旧桌面代码清理在 Phase 2 完成。

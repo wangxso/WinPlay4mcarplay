@@ -22,6 +22,7 @@ function accessUnit(...nals) {
 }
 
 const send = message => { if (process.connected) process.send?.(message); };
+const stubbornStop = process.env.WINPLAY_BENCH_FAKE_STUBBORN_STOP === '1';
 const timers = new Set();
 const later = (ms, operation) => {
   const timer = setTimeout(() => { timers.delete(timer); if (process.connected) operation(); }, ms);
@@ -83,6 +84,7 @@ process.on('message', message => {
     return;
   }
   if (message?.command === 'stop' && !stopped) {
+    if (stubbornStop) return;
     stopped = true;
     for (const timer of timers) clearTimeout(timer);
     timers.clear();

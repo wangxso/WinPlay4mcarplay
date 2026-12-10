@@ -5,6 +5,7 @@ const path = require('node:path');
 const {spawn} = require('node:child_process');
 const {createHmac, randomUUID} = require('node:crypto');
 const {redactText} = require('../diagnostic-redactor.cjs');
+const {killProcessTree} = require('./process-tree.cjs');
 
 class HookPolicyError extends Error {
   constructor(name, policy, message) {
@@ -52,12 +53,14 @@ function runCliHook(definition, payload, context) {
     let child;
     let timer;
     let settled = false;
+    let abortListener;
     let stdout = '';
     let stderr = '';
     const finish = value => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (abortListener) context.signal?.removeEventListener('abort', abortListener);
       resolve({...value, durationMs: Date.now() - started, stdout: bounded(stdout), stderr: bounded(stderr)});
     };
     try {
@@ -77,8 +80,17 @@ function runCliHook(definition, payload, context) {
       finish({ok: false, error: redactText(error.message)});
       return;
     }
+    abortListener = () => {
+      killProcessTree(child);
+      finish({ok: false, error: 'hook aborted by bench shutdown', aborted: true});
+    };
+    if (context.signal) {
+      if (context.signal.aborted) abortListener();
+      else context.signal.addEventListener('abort', abortListener, {once: true});
+    }
+    if (settled) return;
     timer = setTimeout(() => {
-      try { child.kill('SIGKILL'); } catch {}
+      killProcessTree(child);
       finish({ok: false, error: `hook timed out after ${definition.timeoutMs}ms`, timedOut: true});
     }, definition.timeoutMs);
     timer.unref?.();
@@ -108,6 +120,12 @@ async function runWebhookHook(definition, payload, context) {
   let last = {ok: false, error: 'webhook failed'};
   for (let attempt = 0; attempt <= definition.retries; attempt++) {
     const controller = new AbortController();
+    let abortListener;
+    if (context.signal) {
+      abortListener = () => controller.abort();
+      if (context.signal.aborted) controller.abort();
+      else context.signal.addEventListener('abort', abortListener, {once: true});
+    }
     const timer = setTimeout(() => controller.abort(), definition.timeoutMs);
     timer.unref?.();
     try {
@@ -123,6 +141,7 @@ async function runWebhookHook(definition, payload, context) {
       last = {ok: false, error: redactText(error?.message || String(error))};
     } finally {
       clearTimeout(timer);
+      if (abortListener) context.signal?.removeEventListener('abort', abortListener);
     }
     if (attempt < definition.retries) await new Promise(resolve => setTimeout(resolve, 100 * (attempt + 1)));
   }

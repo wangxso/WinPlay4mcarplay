@@ -182,6 +182,7 @@ class HeadlessBenchRun {
     this.mediaSink = new ProtocolMediaSink({engineRoot: this.paths.root});
     this.currentMetrics = this.mediaSink.snapshot();
     this.hookRecords = [];
+    this.hookAbortController = new AbortController();
     this.metadata = {...this.config.metadata};
     this.timeoutCategory = null;
     this.engine = null;
@@ -267,6 +268,7 @@ class HeadlessBenchRun {
         transport: this.config.transport.type,
         endpoints: this.control?.urls || {},
         runDir: this.runDir,
+        signal: this.hookAbortController.signal,
         data,
         fetchImpl: this.fetchImpl,
         onRecord: record => this.record('hook.result', {hook: record.hook, ok: record.ok, type: record.type, durationMs: record.durationMs, error: record.error})
@@ -277,6 +279,10 @@ class HeadlessBenchRun {
     }
     this.hookRecords.push(...records);
     return records;
+  }
+
+  abortHooks(reason = 'run aborted') {
+    if (!this.hookAbortController.signal.aborted) this.hookAbortController.abort(reason);
   }
 
   async sendEngine(message) {
@@ -767,8 +773,8 @@ async function createBenchRun(config, options = {}) {
   const evidenceTier = config.transport.type === 'wireless-hotspot' || config.transport.type === 'wireless-lan' ? 'L2.5-live-wireless' : 'L2-mock';
   const configHash = configSha256(config);
   const hub = new EventHub();
-  const controlToken = randomBytes(24).toString('hex');
-  const readToken = randomBytes(24).toString('hex');
+  const controlToken = options.controlToken || randomBytes(24).toString('hex');
+  const readToken = options.readToken || randomBytes(24).toString('hex');
   const strictMonitor = config.strict ? new (require(path.join(paths.root, 'build/engine/bench/conformance.js')).StrictConformanceMonitor)(profile, true) : null;
   let control;
   let controller;

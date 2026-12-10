@@ -18,6 +18,7 @@
     "bench:scenario:list": "node scripts/winplay-bench.cjs --list",
     "bench:preflight": "node scripts/winplay-bench.cjs preflight",
     "bench:headless": "node scripts/winplay-bench.cjs run",
+    "bench:daemon": "node scripts/winplay-bench.cjs daemon",
     "bench:fixtures": "npm run build:engine && node scripts/winplay-vehicle-bench.cjs --headless --suite --strict",
     "bench:vehicle": "npm run build:engine && node scripts/winplay-vehicle-bench.cjs --headless --profile",
     "bench:live": "node scripts/winplay-live-bench.cjs",

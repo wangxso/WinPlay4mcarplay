@@ -3,11 +3,13 @@
 - **文档状态**：定稿（Architecture Baseline）
 - **适用范围**：WinPlay 测试台架演进与重构（面向无人值守、CI/CD 全量自动化、矩阵回归与覆盖率度量）
 - **Phase 1 实施状态**：已落地（纯 Node Runner / protocol-only Sink / 声明式配置 / Control+SSE / Hook / 只读观测页），见 [HEADLESS-BENCH-PHASE1.md](./HEADLESS-BENCH-PHASE1.md)
+- **Phase 4 Daemon 状态**：已实现本机假引擎验收，Windows 真机 8 小时无人值守夜跑待外部执行，见 [HEADLESS-BENCH-DAEMON.md](./HEADLESS-BENCH-DAEMON.md)
 - **关联文档**：
   - [TEST-BENCH.md](./TEST-BENCH.md)
   - [SCENARIO-BENCH.md](./SCENARIO-BENCH.md)
   - [VEHICLE-REGRESSION.md](./VEHICLE-REGRESSION.md)
   - [HEADLESS-BENCH-PHASE1.md](./HEADLESS-BENCH-PHASE1.md)
+  - [HEADLESS-BENCH-DAEMON.md](./HEADLESS-BENCH-DAEMON.md)
 
 ---
 

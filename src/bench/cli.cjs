@@ -15,17 +15,19 @@ function usage() {
     'Usage:',
     '  winplay-bench preflight --config <run.json>',
     '  winplay-bench run --config <run.json> [--observer] [--control-file <path>] [--output-dir <dir>] [--run-id <id>]',
+    '  winplay-bench daemon --listen 127.0.0.1:<port> (--token-env <ENV> | --token-file <path>) [--max-concurrent-runs <n>]',
     '  winplay-bench replay --scenario <scenario.json> [--output <directory>] [--mcarplay-sha <sha>]',
     '  winplay-bench --scenario <scenario.json> [--output <directory>]   (legacy replay alias)',
     '',
-    'Phase 1 supports wireless-hotspot and wireless-lan transports with protocol-only media.'
+    'Phase 4 daemon options: --output-dir, --max-queued-runs, --retention-max-completed, --retention-ms,',
+    '  --cleanup-run-dirs, --shutdown-grace-ms, --watchdog-grace-ms, --queue-timeout-ms.'
   ].join('\n');
 }
 
 function parseArgs(argv) {
   const args = [...argv];
   const result = {command: null, options: {}};
-  if (args[0] && !args[0].startsWith('-') && ['preflight', 'run', 'replay'].includes(args[0])) result.command = args.shift();
+  if (args[0] && !args[0].startsWith('-') && ['preflight', 'run', 'daemon', 'replay'].includes(args[0])) result.command = args.shift();
   else if (args.includes('--list')) result.command = 'list';
   else if (args.includes('--scenario') || args.includes('--help') || args.includes('-h')) result.command = 'replay';
   const readValue = name => {
@@ -54,11 +56,23 @@ function parseArgs(argv) {
   result.options.scenario = readValue('--scenario');
   result.options.output = readValue('--output');
   result.options.mcarplaySha = readValue('--mcarplay-sha');
+  result.options.listen = readValue('--listen');
+  result.options.tokenEnv = readValue('--token-env');
+  result.options.tokenFile = readValue('--token-file');
+  result.options.maxConcurrentRuns = readValue('--max-concurrent-runs');
+  result.options.maxQueuedRuns = readValue('--max-queued-runs');
+  result.options.retentionMaxCompleted = readValue('--retention-max-completed');
+  result.options.retentionMs = readValue('--retention-ms');
+  result.options.shutdownGraceMs = readValue('--shutdown-grace-ms');
+  result.options.watchdogGraceMs = readValue('--watchdog-grace-ms');
+  result.options.queueTimeoutMs = readValue('--queue-timeout-ms');
   if (flag(['--observer'])) result.options.observer = true;
   if (flag(['--no-observer'])) result.options.observer = false;
+  if (flag(['--cleanup-run-dirs'])) result.options.cleanupRunDirs = true;
   if (args.length) throw Object.assign(new Error(`Unknown argument: ${args[0]}`), {usage: true});
   if (result.command === 'preflight' && !result.options.config) throw Object.assign(new Error('preflight requires --config'), {usage: true});
   if (result.command === 'run' && !result.options.config) throw Object.assign(new Error('run requires --config'), {usage: true});
+  if (result.command === 'daemon' && !result.options.help && !!result.options.tokenEnv === !!result.options.tokenFile) throw Object.assign(new Error('daemon requires exactly one of --token-env or --token-file'), {usage: true});
   if (result.command === 'replay' && !result.options.scenario && !result.options.help) throw Object.assign(new Error('replay requires --scenario'), {usage: true});
   return result;
 }
@@ -282,6 +296,97 @@ async function runCommand(options, io) {
   return result.exitCode;
 }
 
+async function daemonCommand(options, io) {
+  const {startBenchDaemon, parseListenAddress, resolveOperatorToken} = require('./daemon.cjs');
+  let daemon;
+  let token;
+  let listen;
+  try {
+    token = resolveOperatorToken({
+      tokenEnv: options.tokenEnv,
+      tokenFile: options.tokenFile,
+      cwd: process.cwd()
+    });
+    listen = parseListenAddress(options.listen || '127.0.0.1:0');
+    daemon = await startBenchDaemon({
+      host: listen.host,
+      port: listen.port,
+      operatorToken: token,
+      outputDir: options.outputDir,
+      maxConcurrentRuns: options.maxConcurrentRuns,
+      maxQueuedRuns: options.maxQueuedRuns,
+      retentionMaxCompleted: options.retentionMaxCompleted,
+      retentionMs: options.retentionMs,
+      cleanupRunDirs: options.cleanupRunDirs === true,
+      shutdownGraceMs: options.shutdownGraceMs,
+      watchdogGraceMs: options.watchdogGraceMs,
+      queueTimeoutMs: options.queueTimeoutMs,
+      logger: event => {
+        try { io.stdout.write(`${JSON.stringify(event)}\n`); } catch {}
+      }
+    });
+  } catch (error) {
+    io.stdout.write(`${JSON.stringify({
+      schema: 'winplay-bench-daemon-result/v1',
+      ok: false,
+      category: error?.category || 'ENV_ERROR',
+      exitCode: error?.exitCode || 2,
+      errorCode: error?.code || 'DAEMON_START_FAILED',
+      error: String(error?.message || error).replace(/[\r\n]/g, ' ').slice(0, 512)
+    })}\n`);
+    return error?.exitCode || 2;
+  }
+
+  io.stdout.write(`${JSON.stringify({
+    schema: 'winplay-bench-daemon-ready/v1',
+    ok: true,
+    pid: process.pid,
+    url: daemon.url,
+    host: daemon.host,
+    port: daemon.port,
+    maxConcurrentRuns: daemon.status.limits.maxConcurrentRuns,
+    maxQueuedRuns: daemon.status.limits.maxQueuedRuns,
+    outputDir: daemon.status.outputDir,
+    tokenSource: options.tokenEnv ? 'env' : 'file'
+  })}\n`);
+
+  let signal = null;
+  let shuttingDown = false;
+  const onSignal = name => {
+    if (shuttingDown) {
+      try { process.exit(2); } catch {}
+      return;
+    }
+    shuttingDown = true;
+    signal = name;
+    daemon.close({reason: name}).catch(error => {
+      try { io.stderr.write(`${String(error?.message || error)}\n`); } catch {}
+    });
+  };
+  const onSigint = () => onSignal('SIGINT');
+  const onSigterm = () => onSignal('SIGTERM');
+  if (io.installSignals !== false) {
+    process.on('SIGINT', onSigint);
+    process.on('SIGTERM', onSigterm);
+  }
+  try {
+    const final = await daemon.waitForClose();
+    if (signal) {
+      io.stdout.write(`${JSON.stringify({
+        schema: 'winplay-bench-daemon-result/v1',
+        ok: true,
+        state: final.state,
+        signal,
+        exitCode: 0
+      })}\n`);
+    }
+    return 0;
+  } finally {
+    process.removeListener('SIGINT', onSigint);
+    process.removeListener('SIGTERM', onSigterm);
+  }
+}
+
 async function main(argv = process.argv.slice(2), io = {}) {
   const stdout = io.stdout || process.stdout;
   const stderr = io.stderr || process.stderr;
@@ -305,6 +410,7 @@ async function main(argv = process.argv.slice(2), io = {}) {
     }
     if (parsed.command === 'preflight') return await preflightCommand(parsed.options, output);
     if (parsed.command === 'run') return await runCommand(parsed.options, output);
+    if (parsed.command === 'daemon') return await daemonCommand(parsed.options, output);
     return await replayCommand(parsed.options, output);
   } catch (error) {
     stderr.write(`Bench command failed: ${error instanceof Error ? error.message : String(error)}\n`);
