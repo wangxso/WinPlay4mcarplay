@@ -27,6 +27,8 @@ In a live `201-r4b-03` run, cancel the iPhone's network-join prompt while keepin
 
 For unattended Windows execution, launch WinPlay with `--winplay-bench-scenario <scenario.json>`, a unique `--winplay-bench-control-file <control.json>`, and its matching `--winplay-bench-run-id <runId>`. The scenario starts without UI clicks, and the endpoint file exposes `{ready, runId, port, token, url, statusUrl, scenarioSha256, expiresAt}` only after the live scenario is ready to accept actions. See [`VEHICLE-REGRESSION.md`](VEHICLE-REGRESSION.md#live-strict-mode-and-control-api) for the endpoint file contract, error codes, ACL, and failure retention.
 
+Drive the endpoint from a terminal with `npm run bench:live -- --control-file <control.json> --run-id <runId> --actions <actions.json>`. The CLI waits for `ready`, sends each action, optionally soaks, and writes a token-free summary JSON.
+
 ## Current example scenarios
 
 The sample set covers #201 R4B-03/05/06/07, #203 endpoint ordering, #204 network-profile/binding identity rotations, and #205 media/first-frame/audio/touch plus Chery geometry. They validate the runner, evidence format and modeled event sequence. They do not by themselves reproduce behavior on a physical iPhone. Protocol event observation and transport fault hooks are required for a live L2 receiver run; real Wi-Fi association, Bluetooth behavior and vehicle UI remain L3.

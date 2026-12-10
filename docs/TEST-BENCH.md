@@ -13,6 +13,12 @@ WinPlay provides L2 software receiver cases for the Android mcarplay sender. The
 
 The default profile is ordinary WinPlay. Profiles apply only to wireless receiver sessions and only after selection.
 
+## Windows audio isolation
+
+The settings window no longer hosts the audio decoder or its 10 ms pump. Windows audio events are routed to a hidden dedicated Electron renderer (`src/ui/audio.html`) with `backgroundThrottling: false` and autoplay enabled. High-rate `audio`, `audio-active`, `audio-volume`, `mic-*` and `audio-close` messages go only to that renderer; the main settings window receives only `audio-config` for media-format display and `stopped` for lifecycle state.
+
+This isolates the WebCodecs jitter buffer from the compatibility-bench page and other settings-window work. If the dedicated audio renderer exits unexpectedly, WinPlay stops the active receiver; the next start recreates the audio host.
+
 ## Run a case
 
 1. Pair the test phone with Windows and configure the wireless network as for a normal WinPlay session.

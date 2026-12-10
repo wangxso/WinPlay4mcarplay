@@ -86,6 +86,25 @@ Common `errorCode` values include `AUTH_MISSING`, `SCENARIO_LOAD_FAILED`, `SCENA
 
 The success file is removed when the API closes, the scenario stops/times out, or WinPlay quits. Failure files are retained until the harness deletes them or the same `runId` starts again. Automation should verify `schema`, `runId`, `ok`, and `ready`, then use `token` as `Authorization: Bearer <token>`. `GET /v1/status` also returns `ready` for a final readiness check.
 
+The repository also provides a CLI controller that waits for the endpoint and drives the Control API without UI automation:
+
+```sh
+npm run bench:live -- --control-file C:\bench\control-<runId>.json --run-id <runId> \
+  --actions C:\bench\actions.json --soak-seconds 60 --output C:\bench\summary.json
+```
+
+`actions.json` can be an array or `{ "actions": [...] }`. Each item accepts an optional CLI-only `delayMs` before the request:
+
+```json
+[
+  {"delayMs": 500, "action": "borrow-screen", "durationMs": 3000},
+  {"delayMs": 3500, "action": "viewArea", "index": 1},
+  {"action": "audio-focus", "owner": "phone", "stream": "media"}
+]
+```
+
+The CLI exits `0` when the final live status is not failed/timed out, `1` for those states, and `2` for endpoint, authentication or request errors. Its summary intentionally omits the bearer token.
+
 ```powershell
 $headers = @{ Authorization = 'Bearer <token>' }
 $body = @{ action = 'borrow-screen'; durationMs = 3000 } | ConvertTo-Json

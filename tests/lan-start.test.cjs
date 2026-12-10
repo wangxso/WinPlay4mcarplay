@@ -5,7 +5,7 @@ function receiver(readWlan,waitForNetwork=async()=>({ok:true,name:'Wi-Fi',item:{
  const config={wirelessMode:'lan',lanSsid:'Public Test',lanPassword:'public-fixture',lanChannel:6,lanNetworkInterface:'Wi-Fi',lanAccessPointMac:'02:00:00:00:00:01',targetBluetooth:'02:00:00:00:00:02'};
  const messages=[],logs=[],events=[];
  const platform={receiverSupported:true,receiverBackend:'windows'};
- const context={running:false,settings:config,connectionEpoch:0,retiringReceiver:undefined,passiveReconnect:{cancel(){}},platform,refreshPlatformBackend:()=>platform,app:{getVersion:()=> '1.2.2'},os:{release:()=> 'test'},process:{arch:'x64'},AbortController,resolveConnectionSettings,refreshLanParameters,readCurrentNetwork:(mode,options)=>mode==='hotspot'?readHotspot(options):readWlan('read-network',undefined,options),
+ const context={running:false,settings:config,connectionEpoch:0,retiringReceiver:undefined,passiveReconnect:{cancel(){}},platform,refreshPlatformBackend:()=>platform,prepareAudioHost:async()=>{},app:{getVersion:()=> '1.2.2'},os:{release:()=> 'test'},process:{arch:'x64'},AbortController,resolveConnectionSettings,refreshLanParameters,readCurrentNetwork:(mode,options)=>mode==='hotspot'?readHotspot(options):readWlan('read-network',undefined,options),
   selectedDisplay:()=>({}),displayPixels:()=>({}),videoSize:()=>({width:1280,height:720}),validateSettings:()=>{},validateTestBenchSettings:()=>{},
   send:type=>events.push(type),updateTray:()=>{},createVideo:()=>events.push('create-video'),log:(status,detail)=>logs.push({status,detail}),
   stopped:()=>{context.running=false;events.push('stopped')},
