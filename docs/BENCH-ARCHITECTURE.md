@@ -1,10 +1,11 @@
 # WinPlay 无头自动化测试台架架构方案（WinPlay Bench）
 
-> **实施状态（Phase 2）**：共享 `BenchReceiverCore`、有线 USB NCM 统一接入、Profile 行为下沉和 Electron 桌面产品移除已落地。Phase 3/4 的 Mock Sender、decode-sample、coverage 与 daemon 仍保持未实现。当前验收入口见 [HEADLESS-BENCH-PHASE2.md](./HEADLESS-BENCH-PHASE2.md)。
+> **实施状态（Phase 1–4）**：纯 Node Runner、共享 `BenchReceiverCore` / 有线 USB、Profile 行为下沉、Electron 桌面产品移除、decode-sample、L2 Loopback Mock Suite、四维覆盖率与 Daemon 均已落地。Windows 真机物理链路与 8 小时无人值守夜跑仍需外部台架验收。验收入口见 [HEADLESS-BENCH-PHASE1.md](./HEADLESS-BENCH-PHASE1.md)、[HEADLESS-BENCH-PHASE2.md](./HEADLESS-BENCH-PHASE2.md)、[HEADLESS-BENCH-PHASE3.md](./HEADLESS-BENCH-PHASE3.md)、[HEADLESS-BENCH-DAEMON.md](./HEADLESS-BENCH-DAEMON.md)。
 
 - **文档状态**：定稿（Architecture Baseline）
 - **适用范围**：WinPlay 测试台架演进与重构（面向无人值守、CI/CD 全量自动化、矩阵回归与覆盖率度量）
 - **Phase 1 实施状态**：已落地（纯 Node Runner / protocol-only Sink / 声明式配置 / Control+SSE / Hook / 只读观测页），见 [HEADLESS-BENCH-PHASE1.md](./HEADLESS-BENCH-PHASE1.md)
+- **Phase 3 实施状态**：已落地（Mock Sender / Strict 负向矩阵 / decode-sample / 四维覆盖率），见 [HEADLESS-BENCH-PHASE3.md](./HEADLESS-BENCH-PHASE3.md)
 - **Phase 4 Daemon 状态**：已实现本机假引擎验收，Windows 真机 8 小时无人值守夜跑待外部执行，见 [HEADLESS-BENCH-DAEMON.md](./HEADLESS-BENCH-DAEMON.md)
 - **关联文档**：
   - [TEST-BENCH.md](./TEST-BENCH.md)

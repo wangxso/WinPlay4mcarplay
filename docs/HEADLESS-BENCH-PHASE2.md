@@ -1,6 +1,6 @@
 # WinPlay Headless Bench — Phase 2
 
-- **状态**：分支实现完成，等待 Windows 物理台架验收
+- **状态**：已合入 main，等待 Windows 物理台架验收
 - **目标**：无线/有线共用 `BenchReceiverCore`，有线 USB NCM 接入统一 Control/SSE/Hook/Scenario/Strict/证据流程，移除 Electron 桌面产品
 - **上游设计**：[BENCH-ARCHITECTURE.md](./BENCH-ARCHITECTURE.md)
 
@@ -44,7 +44,7 @@
 | `behavior.omitSetupViewAreas` | SETUP 省略 ViewArea feature |
 | `sourceCanvas` / `airplayVideo` / `receiverCanvas` | 几何与渲染检查边界 |
 
-`cpStack` 的兼容事件也已改为通用 `main-screen-*` / `screen-change-modes-result` 命名，不再内置 MBUX 分支名称。
+`cpStack` 的兼容事件也已改为通用 `main-screen-*` / `main-screen-change-modes-result` 命名，不再内置 MBUX 分支名称。
 
 ## 4. Electron 桌面移除
 

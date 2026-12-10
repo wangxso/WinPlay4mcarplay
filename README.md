@@ -2,7 +2,7 @@
 
 WinPlay 现已收敛为纯 Node.js 的 CarPlay 协议接收端与自动化台架。仓库不再发布 Electron 桌面应用、托盘、自动更新、MacPlay 桌面后端或 NSIS 安装包；`winplay-bench` 通过声明式配置、Control/SSE API、Hook 和统一证据目录运行无线或有线会话。
 
-当前阶段为 Phase 2：无线 Hotspot/LAN 与有线 USB NCM 共用 `BenchReceiverCore`，车辆能力全部来自 `vehicle-profiles/*.json`，故障注入与 Strict Conformance 对两种传输均可用。
+Phase 1–4 已落地：无线 Hotspot/LAN 与有线 USB NCM 共用 `BenchReceiverCore`，车辆能力全部来自 `vehicle-profiles/*.json`；protocol-only / decode-sample、L2 Loopback Mock Suite、四维覆盖率与常驻 Daemon 均已接入。真实 Windows 物理链路与 8 小时夜跑仍需外部台架验收。
 
 ## 环境要求
 
@@ -17,9 +17,10 @@ WinPlay 现已收敛为纯 Node.js 的 CarPlay 协议接收端与自动化台架
 ```sh
 npm ci
 npm run build:engine
-tmpdata=$(mktemp -d /tmp/winplay-phase2.XXXXXX)
+tmpdata=$(mktemp -d /tmp/winplay-bench.XXXXXX)
 WINPLAY_DATA="$tmpdata/data" LOCALAPPDATA="$tmpdata/local" npm test
 node scripts/winplay-vehicle-bench.cjs --headless --suite --strict
+npm run bench:mock
 ```
 
 Windows 原生蓝牙/WLAN/USB 桥接仍通过以下命令构建：
@@ -33,6 +34,9 @@ npm run build:native
 ```text
 winplay-bench preflight --config <run.json>
 winplay-bench run --config <run.json> [--observer] [--control-file <path>] [--output-dir <dir>] [--run-id <id>]
+winplay-bench daemon --listen 127.0.0.1:<port> (--token-env <ENV> | --token-file <path>)
+winplay-bench mock-suite --suite <suite.json> [--output-dir <dir>]
+winplay-bench coverage --runs-dir <dir> --out <dir>
 winplay-bench replay --scenario <scenario.json> [--output <directory>]
 ```
 
@@ -116,6 +120,8 @@ Hook 生命周期保持 `winplay-bench-hook/v1`：`onPreflightFailed`、`onRecei
 - [`docs/BENCH-ARCHITECTURE.md`](docs/BENCH-ARCHITECTURE.md)
 - [`docs/HEADLESS-BENCH-PHASE1.md`](docs/HEADLESS-BENCH-PHASE1.md)
 - [`docs/HEADLESS-BENCH-PHASE2.md`](docs/HEADLESS-BENCH-PHASE2.md)
+- [`docs/HEADLESS-BENCH-PHASE3.md`](docs/HEADLESS-BENCH-PHASE3.md)
+- [`docs/HEADLESS-BENCH-DAEMON.md`](docs/HEADLESS-BENCH-DAEMON.md)
 - [`docs/SCENARIO-BENCH.md`](docs/SCENARIO-BENCH.md)
 - [`docs/VEHICLE-REGRESSION.md`](docs/VEHICLE-REGRESSION.md)
 
