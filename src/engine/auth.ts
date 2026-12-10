@@ -28,8 +28,9 @@ export function validateAuthentication(keyDer: Buffer, certDer: Buffer): Buffer 
 }
 export class LocalSigner implements MfiSigner {
  private key:Buffer;private cert:Buffer
- constructor(dir:string){const keyFile=join(dir,'identity.pk8.dpapi'),certFile=join(dir,'certificate.p7b.dpapi');let key:Buffer;
+ constructor(dir:string){const keyFile=join(dir,'identity.pk8.dpapi'),certFile=join(dir,'certificate.p7b.dpapi'),rawKeyFile=join(dir,'identity.pk8'),rawCertFile=join(dir,'certificate.p7b');let key:Buffer;
   if(existsSync(keyFile)||existsSync(certFile)){if(!existsSync(keyFile)||!existsSync(certFile))throw new Error('本机认证文件不完整，请重新导入配套文件');key=readProtected(keyFile);this.cert=readProtected(certFile)}
+  else if(existsSync(rawKeyFile)||existsSync(rawCertFile)){if(!existsSync(rawKeyFile)||!existsSync(rawCertFile))throw new Error('本机认证文件不完整，请重新导入配套文件');key=readFileSync(rawKeyFile);this.cert=readFileSync(rawCertFile)}
   else{const bundled=join(process.env.WINPLAY_RESOURCES!,'authentication');key=readFileSync(join(bundled,'identity.pk8'));this.cert=readFileSync(join(bundled,'certificate.p7b'))}
   this.key=validateAuthentication(key,this.cert)}
  async certificate(){return this.cert}

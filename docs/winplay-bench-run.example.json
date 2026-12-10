@@ -1,0 +1,58 @@
+{
+  "schema": "winplay-bench-run/v1",
+  "runId": "nightly-20261210-001",
+  "profile": "off",
+  "scenario": "scenarios/205-media-touch-recovery.json",
+  "strict": true,
+  "mediaMode": "protocol-only",
+  "transport": {
+    "type": "wireless-hotspot",
+    "interface": "auto",
+    "targetBluetooth": "AA:BB:CC:DD:EE:FF",
+    "ssid": null,
+    "passwordRef": "WINPLAY_BENCH_WIFI_PASSWORD",
+    "channel": 0,
+    "fps": 60,
+    "width": 1280,
+    "height": 720
+  },
+  "auth": {
+    "dir": "C:/bench-secrets/authentication"
+  },
+  "state": {
+    "mode": "ephemeral"
+  },
+  "timeouts": {
+    "preflightMs": 10000,
+    "handshakeMs": 25000,
+    "firstFrameMs": 15000,
+    "runTotalMs": 120000
+  },
+  "hooks": {
+    "onReceiverReady": [
+      {
+        "type": "cli",
+        "command": ["pwsh", "-NoProfile", "-File", "C:/orchestrator/hooks/on-ready.ps1"],
+        "timeoutMs": 15000,
+        "onError": "fail-run"
+      }
+    ],
+    "onRunCompleting": [
+      {
+        "type": "webhook",
+        "url": "http://127.0.0.1:9000/hooks/winplay",
+        "secretEnv": "ORCH_WEBHOOK_SECRET",
+        "timeoutMs": 20000,
+        "retries": 2,
+        "onError": "warn"
+      }
+    ]
+  },
+  "outputDir": "C:/bench-runs",
+  "observer": true,
+  "port": 0,
+  "metadata": {
+    "suite": "nightly",
+    "candidate": "mcarplay-phase1"
+  }
+}

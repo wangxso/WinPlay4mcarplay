@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'">
+<title>WinPlay Bench Observer</title>
+<link rel="stylesheet" href="/observer/style.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1>WinPlay Bench Observer</h1>
+    <p class="caption">只读观测页：不提供控制操作，不向协议栈施加背压。</p>
+  </div>
+  <div id="connection" class="pill">未连接</div>
+</header>
+
+<section id="token-panel" class="card token-panel" hidden>
+  <label>只读令牌 <input id="token" type="password" autocomplete="off" spellcheck="false"></label>
+  <button id="connect">连接</button>
+  <p class="caption">令牌来自 `winplay-bench run --control-file` 写入的 control 文件；页面只在内存中保存。</p>
+</section>
+
+<section class="status-bar card">
+  <div><span>Run</span><strong id="run-id">—</strong></div>
+  <div><span>状态</span><strong id="run-state">—</strong></div>
+  <div><span>Profile</span><strong id="profile">—</strong></div>
+  <div><span>Scenario</span><strong id="scenario">—</strong></div>
+  <div><span>Transport</span><strong id="transport">—</strong></div>
+  <div><span>已耗时</span><strong id="elapsed">—</strong></div>
+  <div><span>超时</span><strong id="timeout">—</strong></div>
+</section>
+
+<section>
+  <h2>实时指标</h2>
+  <div class="metrics">
+    <article class="card"><span>握手 / 首帧</span><strong id="metric-handshake">—</strong></article>
+    <article class="card"><span>视频</span><strong id="metric-video">—</strong></article>
+    <article class="card"><span>音频</span><strong id="metric-audio">—</strong></article>
+    <article class="card"><span>媒体校验</span><strong id="metric-validation">—</strong></article>
+    <article class="card"><span>引擎请求/实际</span><strong id="metric-engine">—</strong></article>
+    <article class="card"><span>Strict</span><strong id="metric-strict">—</strong></article>
+  </div>
+</section>
+
+<section class="card">
+  <div class="section-head">
+    <h2>结构化事件流</h2>
+    <div class="filters" role="group" aria-label="事件过滤">
+      <button data-filter="all" class="active">全部</button>
+      <button data-filter="protocol">Protocol</button>
+      <button data-filter="fault">Fault</button>
+      <button data-filter="strict">Strict</button>
+      <button data-filter="hook">Hook</button>
+    </div>
+  </div>
+  <ol id="events" class="events" aria-live="polite"></ol>
+</section>
+
+<section class="card">
+  <h2>Strict Conformance</h2>
+  <pre id="conformance">等待 Strict 数据。</pre>
+</section>
+
+<script src="/observer/app.js"></script>
+</body>
+</html>

@@ -23,7 +23,7 @@ export interface EvidenceSummary {
 
 /** Writes one run's manifest, append-only event trace, and final verdict. */
 export class EvidenceSink {
-  readonly runId = randomUUID()
+  readonly runId: string
   readonly directory: string
   readonly manifestPath: string
   readonly tracePath: string
@@ -32,7 +32,8 @@ export class EvidenceSink {
   private counts: Record<string, number> = {}
   private closed = false
 
-  private constructor(directory: string, private readonly startedAt: string) {
+  private constructor(directory: string, private readonly startedAt: string, runId: string) {
+    this.runId = runId
     this.directory = directory
     this.manifestPath = join(directory, 'manifest.json')
     this.tracePath = join(directory, 'trace.ndjson')
@@ -42,11 +43,20 @@ export class EvidenceSink {
 
   static async create(scenario: BenchScenarioV1, input: BenchRunInput): Promise<EvidenceSink> {
     const now = new Date()
-    const directory = resolve(input.outputDir, `${safeId(scenario.id)}-${now.toISOString().replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`)
+    const runId = input.runId ?? randomUUID()
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(runId)) throw new Error('runId must use letters, digits, dot, underscore or dash')
+    const directory = input.runDirectory
+      ? resolve(input.runDirectory)
+      : resolve(input.outputDir, `${safeId(scenario.id)}-${now.toISOString().replace(/[:.]/g, '-')}-${runId.slice(0, 8)}`)
     mkdirSync(directory, { recursive: true })
-    const sink = new EvidenceSink(directory, now.toISOString())
+    const sink = new EvidenceSink(directory, now.toISOString(), runId)
     const manifest = {
-      schema: 'winplay-bench-evidence/v1', runId: sink.runId, scenarioId: scenario.id,
+      schema: 'winplay-bench-evidence/v1', ...(input.metadata ?? {}), runId: sink.runId, scenarioId: scenario.id,
+      ...(input.profileId ? { profileId: input.profileId } : {}),
+      ...(input.transport ? { transport: input.transport } : {}),
+      ...(input.mediaMode ? { mediaMode: input.mediaMode } : {}),
+      ...(input.evidenceTier ? { evidenceTier: input.evidenceTier } : {}),
+      ...(input.configSha256 ? { configSha256: input.configSha256 } : {}),
       scenarioSha256: scenarioSha256(scenario), seed: scenario.seed,
       winplayCommit: input.winplayCommit ?? gitCommit(), mcarplayCandidateSha: input.mcarplayCandidateSha ?? null,
       platform: input.platform ?? `${process.platform} ${os.release()}`,

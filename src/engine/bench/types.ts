@@ -117,6 +117,16 @@ export interface BenchScenarioV1 {
 
 export interface BenchRunInput {
   outputDir: string
+  /** Optional deterministic/run-scoped identity supplied by a headless orchestrator. */
+  runId?: string
+  /** Optional exact evidence directory. Creates and fails on an existing trace file. */
+  runDirectory?: string
+  evidenceTier?: 'L1-replay' | 'L2-mock' | 'L2.5-live-wireless' | 'L2.5-live-wired'
+  profileId?: string
+  transport?: string
+  mediaMode?: string
+  configSha256?: string
+  metadata?: Record<string, unknown>
   winplayCommit?: string
   mcarplayCandidateSha?: string
   platform?: string

@@ -2,10 +2,12 @@
 
 - **文档状态**：定稿（Architecture Baseline）
 - **适用范围**：WinPlay 测试台架演进与重构（面向无人值守、CI/CD 全量自动化、矩阵回归与覆盖率度量）
+- **Phase 1 实施状态**：已落地（纯 Node Runner / protocol-only Sink / 声明式配置 / Control+SSE / Hook / 只读观测页），见 [HEADLESS-BENCH-PHASE1.md](./HEADLESS-BENCH-PHASE1.md)
 - **关联文档**：
   - [TEST-BENCH.md](./TEST-BENCH.md)
   - [SCENARIO-BENCH.md](./SCENARIO-BENCH.md)
   - [VEHICLE-REGRESSION.md](./VEHICLE-REGRESSION.md)
+  - [HEADLESS-BENCH-PHASE1.md](./HEADLESS-BENCH-PHASE1.md)
 
 ---
 
